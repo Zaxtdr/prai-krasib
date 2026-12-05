@@ -1,0 +1,6 @@
+{
+  "name": "โหราเลข — ดวงลัคนาและเลขมงคลเฉพาะบุคคล",
+  "description": "ผูกดวงลัคนา จักรราศี ทักษาเดิม-ทักษาจร และดาวจรวันหวยออก เพื่อวิเคราะห์แนวทางเลขมงคลเฉพาะบุคคลตามหลักโหราศาสตร์ไทย",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,556 @@
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { AnimatePresence } from 'motion/react';
+import { Dices, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import CommunityReviewsSection from './components/CommunityReviewsSection';
+import ForecastResultView from './components/ForecastResultView';
+import { CornerFiligree, PhraiLogoMark, PhraiPageBackdrop, WealthDivider } from './components/PhraiMotifs';
+import SlipHistorySection from './components/SlipHistorySection';
+import WhisperRevealStage from './components/WhisperRevealStage';
+import {
+  AppStatsData,
+  recordSlipOpened,
+  registerMemberVisit,
+  subscribeToAppStats,
+} from './lib/communityService';
+import { auth, googleProvider } from './lib/firebase';
+import {
+  deleteSavedSlip,
+  loadSavedSlips,
+  SavedSlipRecord,
+  saveSlipToHistory,
+  SlipCheckOutcome,
+  updateSlipCheckOutcome,
+} from './utils/slipHistory';
+import {
+  calculatePersonalForecast,
+  formatThaiDateLabel,
+  generatePureLuckDraw,
+  getDaysInMonth,
+  getUpcomingThaiLotteryDraws,
+  LotteryForecastResult,
+  THAI_MONTHS,
+} from './utils/thaiAstrology';
+
+const CURRENT_YEAR_BE = new Date().getFullYear() + 543;
+const BIRTH_YEARS_BE = Array.from({ length: 82 }, (_, i) => CURRENT_YEAR_BE - 18 - i);
+const DRAW_YEARS_BE = Array.from({ length: 8 }, (_, i) => CURRENT_YEAR_BE - 1 + i);
+
+function parseInitialDrawParts(iso: string): { day: number; month: number; yearBE: number } {
+  const parts = iso.split('-').map((n) => parseInt(n, 10));
+  if (parts.length === 3 && parts.every((n) => !Number.isNaN(n))) {
+    return { day: parts[2], month: parts[1], yearBE: parts[0] + 543 };
+  }
+  const now = new Date();
+  return { day: now.getDate(), month: now.getMonth() + 1, yearBE: now.getFullYear() + 543 };
+}
+
+export default function App() {
+  const initialDraw = useMemo(() => {
+    const upcoming = getUpcomingThaiLotteryDraws();
+    return parseInitialDrawParts(upcoming[0]?.date ?? '2026-12-16');
+  }, []);
+
+  const [fullName, setFullName] = useState('');
+  const [birthDay, setBirthDay] = useState<number>(15);
+  const [birthMonth, setBirthMonth] = useState<number>(5);
+  const [birthYearBE, setBirthYearBE] = useState<number>(2535);
+  const [drawDay, setDrawDay] = useState<number>(initialDraw.day);
+  const [drawMonth, setDrawMonth] = useState<number>(initialDraw.month);
+  const [drawYearBE, setDrawYearBE] = useState<number>(initialDraw.yearBE);
+  const [errorMsg, setErrorMsg] = useState<string>('');
+  const [soundMuted, setSoundMuted] = useState<boolean>(false);
+
+  // Firebase Auth & Live Usage Stats
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [appStats, setAppStats] = useState<AppStatsData>({
+    totalUsers: 0,
+    totalSlips: 0,
+    totalReviews: 0,
+    totalWins: 0,
+  });
+
+  const maxDrawDay = getDaysInMonth(drawMonth, drawYearBE);
+  const safeDrawDay = Math.min(drawDay, maxDrawDay);
+  const drawDate = useMemo(() => {
+    const yearAD = drawYearBE - 543;
+    const m = String(drawMonth).padStart(2, '0');
+    const d = String(safeDrawDay).padStart(2, '0');
+    return `${yearAD}-${m}-${d}`;
+  }, [drawYearBE, drawMonth, safeDrawDay]);
+
+  const [savedSlips, setSavedSlips] = useState<SavedSlipRecord[]>(() => loadSavedSlips());
+  const [pendingDrawISO, setPendingDrawISO] = useState<string>(drawDate);
+  const [result, setResult] = useState<LotteryForecastResult | null>(null);
+  const [runId, setRunId] = useState<number>(0);
+  const [revealPhase, setRevealPhase] = useState<'idle' | 'whispering' | 'revealed'>('idle');
+  const [isRolling, setIsRolling] = useState<boolean>(false);
+
+  const resultSectionRef = useRef<HTMLDivElement | null>(null);
+  const rollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthReady(true);
+      if (currentUser && currentUser.emailVerified) {
+        registerMemberVisit(currentUser).catch(() => {});
+      }
+    });
+    const unsubStats = subscribeToAppStats((stats) => {
+      setAppStats(stats);
+    });
+    return () => {
+      unsubAuth();
+      unsubStats();
+      if (rollTimerRef.current) window.clearTimeout(rollTimerRef.current);
+    };
+  }, []);
+
+  const handleGoogleSignIn = async () => {
+    const cred = await signInWithPopup(auth, googleProvider);
+    if (cred.user && cred.user.emailVerified) {
+      await registerMemberVisit(cred.user);
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    await signOut(auth);
+  };
+
+  const maxDay = getDaysInMonth(birthMonth, birthYearBE);
+  const safeDay = Math.min(birthDay, maxDay);
+
+  const completeWhisperReveal = () => {
+    if (!result) return;
+    if (rollTimerRef.current) window.clearTimeout(rollTimerRef.current);
+
+    setRevealPhase('revealed');
+    setIsRolling(true);
+
+    setSavedSlips(saveSlipToHistory(pendingDrawISO, result));
+    if (user && user.emailVerified) {
+      recordSlipOpened(user).catch(() => {});
+    }
+
+    rollTimerRef.current = window.setTimeout(() => {
+      setIsRolling(false);
+    }, 1050);
+  };
+
+  const startWhisperFlow = (nextResult: LotteryForecastResult, targetDrawISO: string) => {
+    if (rollTimerRef.current) window.clearTimeout(rollTimerRef.current);
+    setResult(nextResult);
+    setPendingDrawISO(targetDrawISO);
+    setRunId((id) => id + 1);
+    setRevealPhase('whispering');
+    setIsRolling(false);
+
+    window.setTimeout(() => {
+      resultSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  const handlePersonalSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!fullName.trim()) {
+      setErrorMsg('กรุณากรอกชื่อ–นามสกุล หรือกดปุ่ม "เสี่ยงทายไม่ต้องกรอกข้อมูล"');
+      return;
+    }
+    setErrorMsg('');
+    const forecast = calculatePersonalForecast({
+      fullName: fullName.trim(),
+      birthDay: safeDay,
+      birthMonth,
+      birthYearBE,
+      drawDate,
+    });
+    startWhisperFlow(forecast, drawDate);
+  };
+
+  const handlePureRandom = () => {
+    setErrorMsg('');
+    const lucky = generatePureLuckDraw(drawDate);
+    startWhisperFlow(lucky, drawDate);
+  };
+
+  const handleSelectSavedSlip = (record: SavedSlipRecord) => {
+    if (rollTimerRef.current) window.clearTimeout(rollTimerRef.current);
+    setResult(record.result);
+    setPendingDrawISO(record.drawDateISO);
+    setRunId((id) => id + 1);
+    setRevealPhase('revealed');
+    setIsRolling(false);
+    window.setTimeout(() => {
+      resultSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  const handleDeleteSavedSlip = (id: string) => {
+    setSavedSlips(deleteSavedSlip(id));
+  };
+
+  const handleSaveCheckOutcome = (id: string, outcome: SlipCheckOutcome) => {
+    setSavedSlips(updateSlipCheckOutcome(id, outcome));
+  };
+
+  const handleFocusForm = () => {
+    document.getElementById('full-name')?.focus();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleScrollTo = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const busy = isRolling;
+
+  return (
+    <div className="relative min-h-screen text-[#F6F2E9]">
+      <PhraiPageBackdrop />
+
+      {/* Clean 3-Zone Top Bar */}
+      <header className="sticky top-0 z-20 border-b border-[#E5C170]/25 bg-[#100B24]/88 backdrop-blur-md">
+        <div className="gold-shimmer-line pointer-events-none absolute inset-x-0 bottom-0 h-px opacity-55" aria-hidden="true" />
+        <div className="mx-auto flex max-w-[1000px] items-center justify-between gap-8 px-5 py-3.5 sm:px-8">
+          <a
+            href="#top"
+            className="inline-flex items-center gap-3 font-display text-xl font-semibold tracking-tight text-[#FAF6ED] whitespace-nowrap shrink-0 sm:text-2xl"
+          >
+            <PhraiLogoMark size={40} />
+            <span className="gold-shimmer-text">พรายกระซิบ</span>
+          </a>
+
+          <nav aria-label="เมนูหลัก" className="hidden md:flex items-center gap-7 text-sm text-[#C7C0DE]">
+            <button
+              type="button"
+              onClick={handleFocusForm}
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#FCEAB7]"
+            >
+              คำนวณตามดวง
+            </button>
+            <button
+              type="button"
+              onClick={handlePureRandom}
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#FCEAB7]"
+            >
+              เสี่ยงทายทันที
+            </button>
+            <button
+              type="button"
+              onClick={() => handleScrollTo('slip-history')}
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#FCEAB7]"
+            >
+              ตรวจโพย
+            </button>
+            <button
+              type="button"
+              onClick={() => handleScrollTo('community-reviews')}
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#FCEAB7]"
+            >
+              รีวิวแฟนหวย
+            </button>
+          </nav>
+
+          <button
+            type="button"
+            onClick={handlePureRandom}
+            disabled={busy}
+            className="gold-shimmer-btn whitespace-nowrap shrink-0 px-4 py-2 text-xs font-semibold text-[#120B26] disabled:opacity-50"
+          >
+            เสี่ยงทายไม่กรอกข้อมูล
+          </button>
+        </div>
+      </header>
+
+      {/* Main Clean Centered Stage */}
+      <main id="top" className="relative z-10 mx-auto max-w-[1000px] px-5 py-10 sm:px-8 sm:py-14">
+        {/* Refined Hero with Attached Phrai Krasip Emblem & Shimmering Gold */}
+        <div className="mx-auto max-w-2xl text-center">
+          <div className="mx-auto mb-5 flex justify-center">
+            <PhraiLogoMark size={92} />
+          </div>
+          <p className="text-xs font-medium tracking-wide text-[#F1CE7C]">
+            1 ดวง 1 โพยประจำงวด · เปิดดวงรับโชคลาภ เงินทองไหลมาเทมา
+          </p>
+          <WealthDivider />
+          <h1 className="font-display text-3xl font-semibold tracking-tight sm:text-4xl">
+            <span className="gold-shimmer-text whitespace-nowrap">กระซิบเลขมงคลเฉพาะตัว</span>{' '}
+            <span className="whitespace-nowrap text-[#FAF6ED]">ตามดวงชะตาของคุณ</span>
+          </h1>
+          <p className="mt-3 text-sm leading-relaxed text-[#C7C0DE] sm:text-base">
+            กรอกชื่อ–นามสกุล วันเกิด พ.ศ. และงวดที่ต้องการซื้อ หรือกดเสี่ยงทายทันที เพื่อตั้งจิตเปิดโพยแยกคำนวณอิสระทั้ง 3 หมวดรางวัล
+          </p>
+        </div>
+
+        {/* Live Global Usage & Community Counter Strip */}
+        <dl className="relative mt-8 grid grid-cols-2 divide-x divide-[#E5C170]/20 border border-[#E5C170]/30 bg-[#171133]/85 py-4 text-center backdrop-blur-sm sm:grid-cols-4">
+          <div className="gold-shimmer-line pointer-events-none absolute inset-x-0 top-0 h-px opacity-75" aria-hidden="true" />
+          <div className="px-3">
+            <dt className="text-[11px] text-[#ABA3C7]">สมาชิกผู้ใช้งาน</dt>
+            <dd className="mt-0.5 font-mono text-xl font-semibold text-[#FAF6ED] tabular-nums">
+              {appStats.totalUsers.toLocaleString('th-TH')}
+              <span className="ml-1 font-sans text-xs font-normal text-[#9D95BA]">คน</span>
+            </dd>
+          </div>
+          <div className="px-3">
+            <dt className="text-[11px] text-[#ABA3C7]">โพยที่เปิดแล้ว</dt>
+            <dd className="mt-0.5 font-mono text-xl font-semibold text-[#F5DC9B] tabular-nums">
+              {appStats.totalSlips.toLocaleString('th-TH')}
+              <span className="ml-1 font-sans text-xs font-normal text-[#9D95BA]">โพย</span>
+            </dd>
+          </div>
+          <div className="mt-3 border-t border-[#E5C170]/15 px-3 pt-3 sm:mt-0 sm:border-t-0 sm:pt-0">
+            <dt className="text-[11px] text-[#ABA3C7]">รีวิวจากแฟนหวย</dt>
+            <dd className="mt-0.5 font-mono text-xl font-semibold text-[#FAF6ED] tabular-nums">
+              {appStats.totalReviews.toLocaleString('th-TH')}
+              <span className="ml-1 font-sans text-xs font-normal text-[#9D95BA]">รีวิว</span>
+            </dd>
+          </div>
+          <div className="mt-3 border-t border-[#E5C170]/15 px-3 pt-3 sm:mt-0 sm:border-t-0 sm:pt-0">
+            <dt className="text-[11px] text-[#ABA3C7]">รีวิวเข้าเป้า/ถูกรางวัล</dt>
+            <dd className="mt-0.5 font-mono text-xl font-semibold text-[#67E8F9] tabular-nums">
+              {appStats.totalWins.toLocaleString('th-TH')}
+              <span className="ml-1 font-sans text-xs font-normal text-[#9D95BA]">ครั้ง</span>
+            </dd>
+          </div>
+        </dl>
+
+        {/* Clean Velvet-Indigo & Shimmering Gold Input Card */}
+        <form
+          onSubmit={handlePersonalSubmit}
+          className="relative mt-7 border border-[#E5C170]/35 bg-[#161030]/92 p-6 shadow-[0_16px_44px_rgba(4,2,14,0.55)] backdrop-blur-sm sm:p-8"
+          noValidate
+        >
+          <div className="gold-shimmer-line pointer-events-none absolute inset-x-0 top-0 h-[2px] opacity-90" aria-hidden="true" />
+          <CornerFiligree position="tl" />
+          <CornerFiligree position="tr" />
+
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+            {/* 1. Full Name */}
+            <div className="md:col-span-2">
+              <label htmlFor="full-name" className="block text-xs font-medium text-[#F5DC9B]">
+                ชื่อ – นามสกุล
+              </label>
+              <input
+                id="full-name"
+                type="text"
+                value={fullName}
+                onChange={(e) => {
+                  setFullName(e.target.value);
+                  if (errorMsg) setErrorMsg('');
+                }}
+                placeholder="เช่น ศิริพร น้อยเสงี่ยม"
+                className="mt-1.5 w-full border border-[#DFB45F]/32 bg-[#0E0A21] px-4 py-3 text-sm text-[#FAF6ED] placeholder:text-[#7F779F] focus:border-[#F5DC9B] focus:bg-[#130D2B] focus:outline-none"
+              />
+              {errorMsg && <p className="mt-1.5 text-xs text-rose-300">{errorMsg}</p>}
+            </div>
+
+            {/* 2. Birth Date (Thai Buddhist Era พ.ศ.) */}
+            <div>
+              <span className="block text-xs font-medium text-[#F5DC9B]">
+                วัน / เดือน / ปีเกิด (พ.ศ.)
+              </span>
+              <div className="mt-1.5 grid grid-cols-3 gap-2">
+                <select
+                  aria-label="วันเกิด"
+                  value={safeDay}
+                  onChange={(e) => setBirthDay(parseInt(e.target.value, 10))}
+                  className="border border-[#DFB45F]/32 bg-[#0E0A21] px-3 py-3 font-mono text-sm text-[#FAF6ED] tabular-nums focus:border-[#F5DC9B] focus:bg-[#130D2B] focus:outline-none"
+                >
+                  {Array.from({ length: maxDay }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={d} className="bg-[#161030] text-[#FAF6ED]">
+                      {d}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="เดือนเกิด"
+                  value={birthMonth}
+                  onChange={(e) => setBirthMonth(parseInt(e.target.value, 10))}
+                  className="border border-[#DFB45F]/32 bg-[#0E0A21] px-2.5 py-3 text-sm text-[#FAF6ED] focus:border-[#F5DC9B] focus:bg-[#130D2B] focus:outline-none"
+                >
+                  {THAI_MONTHS.map((mName, idx) => (
+                    <option key={mName} value={idx + 1} className="bg-[#161030] text-[#FAF6ED]">
+                      {mName}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="ปี พ.ศ. เกิด"
+                  value={birthYearBE}
+                  onChange={(e) => setBirthYearBE(parseInt(e.target.value, 10))}
+                  className="border border-[#DFB45F]/32 bg-[#0E0A21] px-2.5 py-3 font-mono text-sm text-[#FAF6ED] tabular-nums focus:border-[#F5DC9B] focus:bg-[#130D2B] focus:outline-none"
+                >
+                  {BIRTH_YEARS_BE.map((yBE) => (
+                    <option key={yBE} value={yBE} className="bg-[#161030] text-[#FAF6ED]">
+                      {yBE}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* 3. Draw Date (Manual Thai Buddhist Era พ.ศ.) */}
+            <div>
+              <span className="block text-xs font-medium text-[#F5DC9B]">
+                วันที่ออกรางวัลของงวดที่จะซื้อ (พ.ศ.)
+              </span>
+              <div className="mt-1.5 grid grid-cols-3 gap-2">
+                <select
+                  aria-label="วันออกรางวัล"
+                  value={safeDrawDay}
+                  onChange={(e) => setDrawDay(parseInt(e.target.value, 10))}
+                  className="border border-[#DFB45F]/32 bg-[#0E0A21] px-3 py-3 font-mono text-sm text-[#FAF6ED] tabular-nums focus:border-[#F5DC9B] focus:bg-[#130D2B] focus:outline-none"
+                >
+                  {Array.from({ length: maxDrawDay }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={d} className="bg-[#161030] text-[#FAF6ED]">
+                      {d}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="เดือนออกรางวัล"
+                  value={drawMonth}
+                  onChange={(e) => setDrawMonth(parseInt(e.target.value, 10))}
+                  className="border border-[#DFB45F]/32 bg-[#0E0A21] px-2.5 py-3 text-sm text-[#FAF6ED] focus:border-[#F5DC9B] focus:bg-[#130D2B] focus:outline-none"
+                >
+                  {THAI_MONTHS.map((mName, idx) => (
+                    <option key={mName} value={idx + 1} className="bg-[#161030] text-[#FAF6ED]">
+                      {mName}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="ปี พ.ศ. ออกรางวัล"
+                  value={drawYearBE}
+                  onChange={(e) => setDrawYearBE(parseInt(e.target.value, 10))}
+                  className="border border-[#DFB45F]/32 bg-[#0E0A21] px-2.5 py-3 font-mono text-sm text-[#FAF6ED] tabular-nums focus:border-[#F5DC9B] focus:bg-[#130D2B] focus:outline-none"
+                >
+                  {DRAW_YEARS_BE.map((yBE) => (
+                    <option key={yBE} value={yBE} className="bg-[#161030] text-[#FAF6ED]">
+                      {yBE}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Action Buttons & Quiet Sound Control */}
+          <div className="mt-7 border-t border-[#E5C170]/20 pt-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <button
+                type="submit"
+                disabled={busy}
+                className="gold-shimmer-btn inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap px-6 py-3.5 text-sm font-semibold text-[#120B26] disabled:opacity-60"
+              >
+                <Sparkles className="h-4 w-4 text-[#120B26]" />
+                <span>ให้พรายกระซิบคำนวณตามดวง</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handlePureRandom}
+                disabled={busy}
+                className="inline-flex items-center justify-center gap-2 whitespace-nowrap border border-[#E5C170]/55 bg-[#201744]/85 px-6 py-3.5 text-sm font-medium text-[#FCEAB7] transition-colors hover:border-[#FCEAB7] hover:bg-[#2A1E57] disabled:opacity-60"
+              >
+                <Dices className="h-4 w-4 text-[#E8C472]" />
+                <span>เสี่ยงทายไม่ต้องกรอกข้อมูล</span>
+              </button>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#A39BC0]">
+              <span>1 ดวง 1 โพยประจำงวด (โหมดผูกดวงจะให้เลขชุดเดิมตลอดงวด ไม่เปลี่ยนมั่ว)</span>
+              <button
+                type="button"
+                onClick={() => setSoundMuted((m) => !m)}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 text-[#C7C0DE] transition-colors hover:text-[#FCEAB7]"
+              >
+                {soundMuted ? (
+                  <VolumeX className="h-3.5 w-3.5 text-[#857CA6]" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5 text-[#E8C472]" />
+                )}
+                <span>{soundMuted ? 'เสียงเอฟเฟกต์: ปิด' : 'เสียงเอฟเฟกต์: เปิด'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {/* Result & Hold-to-Whisper Animation Stage */}
+        <div ref={resultSectionRef} className="mt-10 scroll-mt-24">
+          <AnimatePresence mode="wait">
+            {revealPhase === 'whispering' && result ? (
+              <WhisperRevealStage
+                key={`whisper-${runId}`}
+                drawDateLabel={result.drawDateLabel}
+                mode={result.mode}
+                displayName={result.displayName}
+                soundMuted={soundMuted}
+                onToggleSound={() => setSoundMuted((m) => !m)}
+                onComplete={completeWhisperReveal}
+              />
+            ) : revealPhase === 'revealed' && result ? (
+              <ForecastResultView
+                key={`slip-${runId}`}
+                result={result}
+                runId={runId}
+                isRolling={isRolling}
+                soundMuted={soundMuted}
+                onRerollRandom={handlePureRandom}
+              />
+            ) : (
+              <div
+                key="empty"
+                className="relative border border-dashed border-[#E5C170]/35 bg-[#161030]/78 px-6 py-12 text-center backdrop-blur-sm"
+              >
+                <div className="mx-auto flex justify-center">
+                  <PhraiLogoMark size={52} />
+                </div>
+                <p className="mt-4 font-display text-lg font-medium text-[#FAF6ED]">
+                  พร้อมเปิดโพยพรายกระซิบประจำงวด
+                </p>
+                <p className="mt-1.5 text-xs text-[#ABA3C7] sm:text-sm">
+                  รางวัลที่ 1 (1 ชุด) · เลขหน้า 3 ตัว (2 ชุด) · เลขท้าย 3 ตัว (2 ชุด) · เลขท้าย 2 ตัว (2 ชุด)
+                </p>
+              </div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Saved Slips & Post-Draw Prize Verification */}
+        <div className="mt-10">
+          <SlipHistorySection
+            slips={savedSlips}
+            soundMuted={soundMuted}
+            onSelectSlip={handleSelectSavedSlip}
+            onDeleteSlip={handleDeleteSavedSlip}
+            onSaveCheckOutcome={handleSaveCheckOutcome}
+          />
+        </div>
+
+        {/* Live Community Reviews & Fan Interactions */}
+        <div className="mt-10">
+          <CommunityReviewsSection
+            user={user}
+            authReady={authReady}
+            defaultDrawLabel={formatThaiDateLabel(drawDate)}
+            onSignIn={handleGoogleSignIn}
+            onSignOut={handleGoogleSignOut}
+          />
+        </div>
+
+        {/* Clean Footer */}
+        <footer className="mt-14 border-t border-[#E5C170]/22 pt-6 text-center text-xs text-[#9E96BC]">
+          พรายกระซิบ · คำนวณด้วยสูตรโหราศาสตร์และดาราศาสตร์บนเครื่องทันที (ไม่ใช้ AI / ไม่มีค่าโทเคน) · จัดทำขึ้นเพื่อความบันเทิง โปรดใช้วิจารณญาณ
+        </footer>
+      </main>
+    </div>
+  );
+}

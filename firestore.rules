@@ -1,0 +1,288 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened helper primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'ryojung2558@gmail.com';
+    }
+
+    // Validation Blueprint: AppStats
+    function isValidAppStats(data) {
+      return data.keys().hasAll(['totalUsers', 'totalSlips', 'totalReviews', 'totalWins', 'updatedAt'])
+        && data.keys().hasOnly(['totalUsers', 'totalSlips', 'totalReviews', 'totalWins', 'updatedAt'])
+        && data.totalUsers is int && data.totalUsers >= 0
+        && data.totalSlips is int && data.totalSlips >= 0
+        && data.totalReviews is int && data.totalReviews >= 0
+        && data.totalWins is int && data.totalWins >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: MemberVisit
+    function isValidMemberVisit(data) {
+      return data.keys().hasAll(['userId', 'displayName', 'slipsOpened', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'displayName', 'slipsOpened', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.slipsOpened is int && data.slipsOpened >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Review
+    function isValidReview(data) {
+      return data.keys().hasAll([
+          'authorId', 'authorName', 'rating', 'didWin', 'prizeLabel',
+          'drawDateLabel', 'luckyNumberHit', 'message', 'likesCount',
+          'commentsCount', 'isPublished', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId', 'authorName', 'rating', 'didWin', 'prizeLabel',
+          'drawDateLabel', 'luckyNumberHit', 'message', 'likesCount',
+          'commentsCount', 'isPublished', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.didWin is bool
+        && data.prizeLabel is string && data.prizeLabel.size() <= 60
+        && data.drawDateLabel is string && data.drawDateLabel.size() >= 1 && data.drawDateLabel.size() <= 40
+        && data.luckyNumberHit is string && data.luckyNumberHit.size() <= 12
+        && data.message is string && data.message.size() >= 2 && data.message.size() <= 500
+        && data.likesCount is int && data.likesCount >= 0
+        && data.commentsCount is int && data.commentsCount >= 0
+        && data.isPublished is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ReviewLike
+    function isValidReviewLike(data, reviewId) {
+      return data.keys().hasAll(['userId', 'reviewId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'reviewId', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && isValidId(data.reviewId)
+        && data.reviewId == reviewId
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: ReviewComment
+    function isValidReviewComment(data, reviewId) {
+      return data.keys().hasAll(['reviewId', 'authorId', 'authorName', 'text', 'isPublished', 'createdAt'])
+        && data.keys().hasOnly(['reviewId', 'authorId', 'authorName', 'text', 'isPublished', 'createdAt'])
+        && isValidId(data.reviewId)
+        && data.reviewId == reviewId
+        && isValidId(data.authorId)
+        && data.authorId == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 300
+        && data.isPublished is bool
+        && data.createdAt is timestamp;
+    }
+
+    // Collection 1: Global Application Usage Counters
+    match /appStats/{statId} {
+      allow get: if isValidId(statId) && statId == 'global';
+
+      allow create: if isVerifiedUser()
+        && isValidId(statId)
+        && statId == 'global'
+        && isValidAppStats(incoming())
+        && incoming().totalUsers <= 1
+        && incoming().totalSlips <= 1
+        && incoming().totalReviews <= 1
+        && incoming().totalWins <= 1
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(statId)
+        && statId == 'global'
+        && isValidAppStats(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Count first-time member join atomically (prevents duplicate member counting)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalUsers', 'updatedAt'])
+            && incoming().totalUsers == existing().totalUsers + 1
+            && !exists(/databases/$(database)/documents/memberVisits/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/memberVisits/$(request.auth.uid))
+          )
+          ||
+          // Action: Count slip opened (+1)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalSlips', 'updatedAt'])
+            && incoming().totalSlips == existing().totalSlips + 1
+          )
+          ||
+          // Action: Count new review (non-win)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalReviews', 'updatedAt'])
+            && incoming().totalReviews == existing().totalReviews + 1
+          )
+          ||
+          // Action: Count new winning review
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalReviews', 'totalWins', 'updatedAt'])
+            && incoming().totalReviews == existing().totalReviews + 1
+            && incoming().totalWins == existing().totalWins + 1
+          )
+          ||
+          // Action: Admin correction
+          isBootstrapAdmin()
+        );
+    }
+
+    // Collection 2: Owner-only Member Visit Record (No PII)
+    match /memberVisits/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidMemberVisit(incoming())
+        && incoming().slipsOpened <= 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidMemberVisit(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'slipsOpened', 'updatedAt'])
+        && incoming().slipsOpened >= existing().slipsOpened
+        && incoming().slipsOpened <= existing().slipsOpened + 1;
+    }
+
+    // Collection 3: Public Community Reviews
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && existing().isPublished == true;
+      allow list: if existing().isPublished == true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().likesCount == 0
+        && incoming().commentsCount == 0
+        && incoming().isPublished == true
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Author updates own review content
+          (
+            existing().authorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'authorName', 'rating', 'didWin', 'prizeLabel', 'luckyNumberHit', 'message', 'updatedAt'
+            ])
+          )
+          ||
+          // Action: Atomic Like (+1, strictly not previously liked)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+            && incoming().likesCount == existing().likesCount + 1
+            && !exists(/databases/$(database)/documents/reviews/$(reviewId)/likes/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/reviews/$(reviewId)/likes/$(request.auth.uid))
+          )
+          ||
+          // Action: Atomic Unlike (-1, strictly previously liked)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+            && incoming().likesCount == existing().likesCount - 1
+            && exists(/databases/$(database)/documents/reviews/$(reviewId)/likes/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/reviews/$(reviewId)/likes/$(request.auth.uid))
+          )
+          ||
+          // Action: Comment count increment (+1)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt'])
+            && incoming().commentsCount == existing().commentsCount + 1
+          )
+          ||
+          isBootstrapAdmin()
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(reviewId)
+        && (existing().authorId == request.auth.uid || isBootstrapAdmin());
+
+      // Subcollection 3A: Per-user Like marker (Master Gate enforced)
+      match /likes/{userId} {
+        allow get: if isSignedIn() && isValidId(reviewId) && isValidId(userId) && request.auth.uid == userId;
+
+        allow create: if isVerifiedUser()
+          && isValidId(reviewId)
+          && isValidId(userId)
+          && request.auth.uid == userId
+          && isValidReviewLike(incoming(), reviewId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/reviews/$(reviewId));
+
+        allow delete: if isVerifiedUser()
+          && isValidId(reviewId)
+          && isValidId(userId)
+          && request.auth.uid == userId
+          && exists(/databases/$(database)/documents/reviews/$(reviewId));
+      }
+
+      // Subcollection 3B: Community Comments (Master Gate enforced)
+      match /comments/{commentId} {
+        allow get: if isValidId(reviewId)
+          && isValidId(commentId)
+          && existing().isPublished == true
+          && exists(/databases/$(database)/documents/reviews/$(reviewId));
+
+        allow list: if isValidId(reviewId)
+          && existing().isPublished == true
+          && exists(/databases/$(database)/documents/reviews/$(reviewId));
+
+        allow create: if isVerifiedUser()
+          && isValidId(reviewId)
+          && isValidId(commentId)
+          && isValidReviewComment(incoming(), reviewId)
+          && incoming().isPublished == true
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/reviews/$(reviewId));
+
+        allow delete: if isVerifiedUser()
+          && isValidId(reviewId)
+          && isValidId(commentId)
+          && (existing().authorId == request.auth.uid || isBootstrapAdmin());
+      }
+    }
+  }
+}
