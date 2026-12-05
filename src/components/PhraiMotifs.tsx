@@ -1,7 +1,8 @@
 import { useState } from 'react';
 
-export const PHRAI_LOGO_SRC = '/assets/aistudio/image_6d47427b_1d41b1ad.jpg';
-export const PHRAI_ANIME_SRC = '/src/assets/images/phrai_krasip_anime_1796483985037.jpg';
+const BASE_URL = import.meta.env.BASE_URL || './';
+export const PHRAI_LOGO_SRC = `${BASE_URL}assets/aistudio/image_6d47427b_1d41b1ad.jpg`;
+export const PHRAI_ANIME_SRC = `${BASE_URL}src/assets/images/phrai_krasip_anime_1796483985037.jpg`;
 
 export function PhraiLogoMark({ size = 40 }: { size?: number }) {
   const [failed, setFailed] = useState(false);

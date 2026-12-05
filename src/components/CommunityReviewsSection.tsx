@@ -126,8 +126,21 @@ export default function CommunityReviewsSection({
     setFormNotice('');
     try {
       await onSignIn();
-    } catch {
-      setFormNotice('ไม่สามารถเข้าสู่ระบบได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง');
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'โดเมนนี้';
+        setFormNotice(
+          `โดเมน ${host} ยังไม่ได้เพิ่มใน Firebase Authentication → Settings → Authorized domains (เพิ่มแล้วล็อกอินได้ทันที)`
+        );
+      } else if (code === 'auth/popup-closed-by-user') {
+        setFormNotice('ยกเลิกการเข้าสู่ระบบแล้ว');
+      } else {
+        setFormNotice('ไม่สามารถเข้าสู่ระบบได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง');
+      }
     } finally {
       setAuthLoading(false);
     }
