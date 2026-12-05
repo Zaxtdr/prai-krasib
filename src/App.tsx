@@ -341,7 +341,7 @@ export default function App() {
                   setFullName(e.target.value);
                   if (errorMsg) setErrorMsg('');
                 }}
-                placeholder="เช่น ศิริพร น้อยเสงี่ยม"
+                placeholder="เช่น ดวงดี มั่งคั่งทวีทรัพย์"
                 className="mt-1.5 w-full border border-[#DFB45F]/32 bg-[#0E0A21] px-4 py-3 text-sm text-[#FAF6ED] placeholder:text-[#7F779F] focus:border-[#F5DC9B] focus:bg-[#130D2B] focus:outline-none"
               />
               {errorMsg && <p className="mt-1.5 text-xs text-rose-300">{errorMsg}</p>}
