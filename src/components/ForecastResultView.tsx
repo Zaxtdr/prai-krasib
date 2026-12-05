@@ -205,7 +205,7 @@ export default function ForecastResultView({
           {/* Front 3 Digits */}
           <div className="flex flex-col items-center text-center md:px-4">
             <h3 className="font-display text-base font-semibold text-[#FCEAB7]">เลขหน้า 3 ตัว</h3>
-            <p className="mt-0.5 text-xs text-[#9E96BC]">จำนวน 2 ชุด · คำนวณแยกอิสระ</p>
+            <p className="mt-0.5 text-xs text-[#9E96BC]">จำนวน 2 ชุด · กระแสดาวนำโชค</p>
             <div className="mt-4 space-y-3">
               <div>
                 <RollingNumberDisplay

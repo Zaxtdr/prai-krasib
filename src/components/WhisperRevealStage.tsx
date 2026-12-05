@@ -255,7 +255,7 @@ export default function WhisperRevealStage({
         <p className="mt-2 text-xs leading-relaxed text-[#C7C0DE] sm:text-sm">
           {mode === 'personal'
             ? `พร้อมเปิดโพยประจำงวดของคุณ${displayName} จากกระแสดาวจรและดิถีจันทร์`
-            : 'พร้อมจับยามเสี่ยงทายเปิดโพยเลขมงคลทั้ง 3 หมวดรางวัล'}
+            : 'พร้อมจับยามเสี่ยงทายเปิดโพยเลขมงคลประจำงวดของคุณ'}
         </p>
 
         <div className="mt-5 flex flex-wrap items-center justify-center gap-4">

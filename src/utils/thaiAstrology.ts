@@ -932,7 +932,7 @@ export function calculatePersonalForecast(input: PersonalInput): LotteryForecast
       : `ดาวจันทร์จรอยู่ราศี${drawSky.moonSign.name} (${drawSky.lunarPhaseLabel})`;
 
   const displayName = input.fullName.trim();
-  const explanation = `คุณ${displayName} (ราศี${zodiac.name} เกิดวัน${birthWeekdayName} อายุย่าง ${ageYarng} ปี) มีดาว${sriPlanet.name} (${transitSriDigit}) เป็นดาวศรีจร และผลรวมชื่อ–สกุล ${nameNum.total} (เด่น ${nameNum.rootDigit}) สำหรับงวดวัน${drawWeekdayName} (${drawSky.lunarPhaseLabel}) นี้มี${transitSummaryText} ทำให้พลังเลขประจำงวดเคลื่อนไปที่เลขเด่น ${pool.coreDigits.join(' · ')} ผสานเลขรอง ${pool.secondaryDigits.join(' · ')} โดยแยกคำนวณอิสระทั้ง 3 หมวดรางวัล และตัดเลขกาลกิณี (${transitKalakiniDigit}) ออกทั้งหมด`;
+  const explanation = `คุณ${displayName} (ราศี${zodiac.name} เกิดวัน${birthWeekdayName} อายุย่าง ${ageYarng} ปี) มีดาว${sriPlanet.name} (${transitSriDigit}) เป็นดาวศรีจร และผลรวมชื่อ–สกุล ${nameNum.total} (เด่น ${nameNum.rootDigit}) สำหรับงวดวัน${drawWeekdayName} (${drawSky.lunarPhaseLabel}) นี้มี${transitSummaryText} ทำให้กระแสโชคลาภประจำงวดเคลื่อนไปที่เลขเด่น ${pool.coreDigits.join(' · ')} ผสานเลขรอง ${pool.secondaryDigits.join(' · ')} พร้อมคัดกรองตัดเลขกาลกิณี (${transitKalakiniDigit}) ออกทั้งหมด`;
 
   const whisperQuote = `“งวดวัน${drawWeekdayName} ${drawSky.lunarPhaseLabel} นี้ กระแสดาวเปิดที่เลข ${pool.coreDigits[0]} และ ${pool.coreDigits[1]} เคลื่อนรับโชคทาง${triggerPlanet.direction}”`;
 
@@ -950,7 +950,7 @@ export function calculatePersonalForecast(input: PersonalInput): LotteryForecast
     digitWeights: pool.digitWeights,
     engineNotes: {
       firstPrize: 'เรียงพลังตามโครงสร้าง 6 เรือนชะตา ผสานดาวจรประจำงวด',
-      threeDigit: 'คัดด้วยหลักตรีโกณธาตุ ผสมเลขเด่น–เลขรอง แยกอิสระจากรางวัลที่ 1',
+      threeDigit: 'คัดด้วยหลักตรีโกณธาตุ ผสานพลังเลขเด่นและเลขรองประจำงวด',
       twoDigit: `คัดจากคู่ดาวสมพงษ์ประจำงวด: ${pairLabelSummary}`,
     },
     whisperQuote,
@@ -1036,14 +1036,14 @@ export function generatePureLuckDraw(drawDate: string): LotteryForecastResult {
     avoidDigit: null,
     digitWeights: pool.digitWeights,
     engineNotes: {
-      firstPrize: 'สุ่มถ่วงน้ำหนัก 6 ตำแหน่งตามกระแสยามเวลาขณะกด',
-      threeDigit: 'คำนวณเลขหน้า–ท้าย 3 ตัวแยกอิสระจากรางวัลที่ 1',
+      firstPrize: 'จับจังหวะกระแสยามเวลาขณะกดเปิดโพย',
+      threeDigit: 'ผสานพลังเลขเด่นและเลขรองตามกระแสดาวประจำงวด',
       twoDigit: `จับคู่ดาวสมพงษ์: ${pairLabelSummary}`,
     },
     whisperQuote,
     summaryTitle: `เสี่ยงทายพรายกระซิบ · งวดวัน${drawWeekdayName}`,
     summaryMeta: `เลขเด่น ${pool.coreDigits.join(' · ')}  |  เลขรอง ${pool.secondaryDigits.join(' · ')}  |  จับยาม ${timeStr}`,
-    explanation: `ชุดเลขนี้จับกระแสยามเสี่ยงทายเวลา ${timeStr} ผสานกำลังดาววันออกรางวัล (วัน${drawWeekdayName} ${drawSky.lunarPhaseLabel} · ดาว${drawPlanet.name}) ได้เลขเด่น ${pool.coreDigits.join(' · ')} และเลขรอง ${pool.secondaryDigits.join(' · ')} โดยแยกคำนวณอิสระทั้ง 3 หมวดรางวัลเพื่อให้ได้ตัวเลขหลากหลายไม่ซ้ำกัน`,
+    explanation: `ชุดเลขนี้จับกระแสยามเสี่ยงทายเวลา ${timeStr} ผสานกำลังดาววันออกรางวัล (วัน${drawWeekdayName} ${drawSky.lunarPhaseLabel} · ดาว${drawPlanet.name}) เปิดกระแสรับโชคที่เลขเด่น ${pool.coreDigits.join(' · ')} และเลขรอง ${pool.secondaryDigits.join(' · ')} ประจำงวดนี้`,
     keyReasons: [
       { label: 'เลขเด่นรอบนี้ (3 ตัว)', value: pool.coreDigits.map((d) => `${d} (${PLANETS[d].name})`).join(' · ') },
       { label: 'เลขรองเสริมมิติ (3 ตัว)', value: pool.secondaryDigits.map((d) => `${d} (${PLANETS[d].name})`).join(' · ') },

@@ -280,7 +280,8 @@ export default function App() {
             <span className="whitespace-nowrap text-[#FAF6ED]">ตามดวงชะตาของคุณ</span>
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-[#C7C0DE] sm:text-base">
-            กรอกชื่อ–นามสกุล วันเกิด พ.ศ. และงวดที่ต้องการซื้อ หรือกดเสี่ยงทายทันที เพื่อตั้งจิตเปิดโพยแยกคำนวณอิสระทั้ง 3 หมวดรางวัล
+            <span>กรอกชื่อ–นามสกุล วันเกิด พ.ศ. และงวดที่ต้องการซื้อ หรือกดเสี่ยงทายทันที</span>
+            <span className="mt-0.5 block">เพื่อตั้งจิตเปิดโพยเลขมงคลประจำงวดของคุณ</span>
           </p>
         </div>
 
@@ -548,7 +549,7 @@ export default function App() {
 
         {/* Clean Footer */}
         <footer className="mt-14 border-t border-[#E5C170]/22 pt-6 text-center text-xs text-[#9E96BC]">
-          พรายกระซิบ · คำนวณด้วยสูตรโหราศาสตร์และดาราศาสตร์บนเครื่องทันที (ไม่ใช้ AI / ไม่มีค่าโทเคน) · จัดทำขึ้นเพื่อความบันเทิง โปรดใช้วิจารณญาณ
+          พรายกระซิบ · แนวทางเลขมงคลตามหลักโหราศาสตร์ไทยและดวงชะตา · จัดทำขึ้นเพื่อความบันเทิง โปรดใช้วิจารณญาณ
         </footer>
       </main>
     </div>
