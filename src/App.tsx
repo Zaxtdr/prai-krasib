@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { AnimatePresence } from 'motion/react';
-import { Dices, ExternalLink, ShieldAlert, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { Check, Dices, ExternalLink, ShieldAlert, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
 import CommunityReviewsSection from './components/CommunityReviewsSection';
 import ForecastResultView from './components/ForecastResultView';
 import { CornerFiligree, PhraiLogoMark, PhraiPageBackdrop, WealthDivider } from './components/PhraiMotifs';
@@ -14,7 +14,12 @@ import {
   subscribeToAppStats,
 } from './lib/communityService';
 import { auth, ensureAnonymousSession, googleProvider } from './lib/firebase';
-import { detectInAppBrowser, openInExternalBrowser } from './utils/inAppBrowser';
+import {
+  copyTextSafe,
+  detectInAppBrowser,
+  getCleanPageUrl,
+  openInExternalBrowser,
+} from './utils/inAppBrowser';
 import {
   deleteSavedSlip,
   loadSavedSlips,
@@ -113,6 +118,9 @@ export default function App() {
     result: LotteryForecastResult;
     drawISO: string;
   } | null>(null);
+  const [dismissedInAppBanner, setDismissedInAppBanner] = useState<boolean>(false);
+  const [showIosBrowserGuide, setShowIosBrowserGuide] = useState<boolean>(false);
+  const [copiedCleanUrl, setCopiedCleanUrl] = useState<boolean>(false);
 
   const resultSectionRef = useRef<HTMLDivElement | null>(null);
   const rollTimerRef = useRef<number | null>(null);
@@ -364,19 +372,71 @@ export default function App() {
       {/* Main Clean Centered Stage */}
       <main id="top" className="relative z-10 mx-auto max-w-[1000px] px-5 py-10 sm:px-8 sm:py-14">
         {/* Quiet In-App Browser Helper Strip (shown only inside LINE / Facebook / IG WebView) */}
-        {inAppInfo.isInApp && (
-          <div className="mb-6 flex flex-col gap-2.5 border border-[#E5C170]/35 bg-[#191238]/92 px-4 py-3 text-xs text-[#D5CFE8] sm:flex-row sm:items-center sm:justify-between">
-            <span>
-              คุณกำลังเปิดผ่านแอป <strong className="text-[#FCEAB7]">{inAppInfo.appName}</strong> — เปิดโพยและเขียนรีวิวแบบตั้งชื่อเล่นได้เลยทันที หรือเปิดในเบราว์เซอร์หลักเพื่อเซฟรูป 9:16 และล็อกอิน Google ได้เต็มรูปแบบ
-            </span>
-            <button
-              type="button"
-              onClick={() => openInExternalBrowser(inAppInfo)}
-              className="inline-flex items-center gap-1.5 self-start whitespace-nowrap shrink-0 border border-[#E5C170]/55 bg-[#241A4E] px-3 py-1.5 text-xs font-medium text-[#FCEAB7] transition-colors hover:border-[#FCEAB7] sm:self-center"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              <span>เปิดใน Chrome / Safari</span>
-            </button>
+        {inAppInfo.isInApp && !dismissedInAppBanner && (
+          <div className="mb-6 border border-[#E5C170]/35 bg-[#191238]/92 px-4 py-3 text-xs text-[#D5CFE8]">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start justify-between gap-2">
+                <span>
+                  คุณกำลังเปิดผ่านแอป <strong className="text-[#FCEAB7]">{inAppInfo.appName}</strong> — เปิดดูเลขและเขียนรีวิวแบบตั้งชื่อเล่นได้เลยทันที หรือเปิดในเบราว์เซอร์หลักเพื่อเซฟรูป 9:16 และล็อกอิน Google ได้เต็มรูปแบบ
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDismissedInAppBanner(true)}
+                  aria-label="ซ่อนแถบแจ้งเตือน"
+                  className="shrink-0 p-1 text-[#9E96BC] transition-colors hover:text-[#FCEAB7] sm:hidden"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const launched = openInExternalBrowser(inAppInfo);
+                    if (!launched) {
+                      setShowIosBrowserGuide(true);
+                      const ok = await copyTextSafe(getCleanPageUrl());
+                      if (ok) {
+                        setCopiedCleanUrl(true);
+                        window.setTimeout(() => setCopiedCleanUrl(false), 3000);
+                      }
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border border-[#E5C170]/55 bg-[#241A4E] px-3 py-1.5 text-xs font-medium text-[#FCEAB7] transition-colors hover:border-[#FCEAB7]"
+                >
+                  {copiedCleanUrl ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-300" />
+                      <span>คัดลอกลิงก์แล้ว</span>
+                    </>
+                  ) : (
+                    <>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>
+                        {inAppInfo.isIOS && inAppInfo.appName !== 'LINE'
+                          ? 'วิธีเปิดใน Safari / คัดลอกลิงก์'
+                          : 'เปิดใน Chrome / Safari'}
+                      </span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedInAppBanner(true)}
+                  aria-label="ซ่อนแถบแจ้งเตือน"
+                  className="hidden shrink-0 p-1 text-[#9E96BC] transition-colors hover:text-[#FCEAB7] sm:inline-flex"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {showIosBrowserGuide && (
+              <p className="mt-2.5 border-t border-[#E5C170]/20 pt-2.5 leading-relaxed text-[#FCEAB7]">
+                แอป {inAppInfo.appName} บน iPhone บล็อกการเด้งออกอัตโนมัติ — กรุณาแตะปุ่ม <strong>••• มุมขวาบน</strong> (หรือปุ่มแชร์ด้านล่าง) แล้วเลือก <strong>&ldquo;เปิดในเบราว์เซอร์ภายนอก&rdquo;</strong>{' '}
+                {copiedCleanUrl ? '(คัดลอกลิงก์เว็บให้แล้ว เผื่อนำไปวางใน Safari ครับ)' : 'หรือคัดลอกลิงก์ไปวางใน Safari ครับ'}
+              </p>
+            )}
           </div>
         )}
 

@@ -36,12 +36,27 @@ export function detectInAppBrowser(): InAppBrowserInfo {
 }
 
 /**
+ * Returns the current page URL stripped of noisy tracking params (e.g. fbclid).
+ */
+export function getCleanPageUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('fbclid');
+    url.searchParams.delete('openExternalBrowser');
+    return url.toString();
+  } catch {
+    return window.location.href;
+  }
+}
+
+/**
  * Returns a LINE-friendly share URL with `?openExternalBrowser=1` so LINE automatically opens Chrome/Safari.
  */
 export function getShareableExternalUrl(): string {
   if (typeof window === 'undefined') return '';
   try {
-    const url = new URL(window.location.href);
+    const url = new URL(getCleanPageUrl());
     url.searchParams.set('openExternalBrowser', '1');
     return url.toString();
   } catch {
@@ -50,7 +65,38 @@ export function getShareableExternalUrl(): string {
 }
 
 /**
+ * Copies text to clipboard with a DOM fallback for iOS in-app WebViews where navigator.clipboard may be restricted.
+ */
+export async function copyTextSafe(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Attempts to break out of LINE / Android In-App WebViews into the device's real browser (Chrome / Safari).
+ * Returns false on iOS Facebook/Instagram/Messenger where Apple/Meta block automatic external launch.
  */
 export function openInExternalBrowser(info: InAppBrowserInfo): boolean {
   if (typeof window === 'undefined') return false;
@@ -61,7 +107,7 @@ export function openInExternalBrowser(info: InAppBrowserInfo): boolean {
       return true;
     }
     if (info.isAndroid) {
-      const cleanUrl = window.location.href.replace(/^https?:\/\//i, '');
+      const cleanUrl = getCleanPageUrl().replace(/^https?:\/\//i, '');
       window.location.href = `intent://${cleanUrl}#Intent;scheme=https;package=com.android.chrome;end`;
       return true;
     }
