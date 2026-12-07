@@ -62,7 +62,7 @@ export default function SlipHistorySection({
     const fp = officialForm.firstPrize.replace(/\D/g, '');
     const b2 = officialForm.backTwo.replace(/\D/g, '');
     if (fp.length !== 6 && b2.length !== 2) {
-      setFormError('กรุณากรอกอย่างน้อยรางวัลที่ 1 (6 หลัก) หรือเลขท้าย 2 ตัว (2 หลัก)');
+      setFormError('กรุณากรอกอย่างน้อยเลขมงคล 6 หลัก หรือเลขมงคล 2 ตัว');
       return;
     }
     setFormError('');
@@ -93,7 +93,7 @@ export default function SlipHistorySection({
         <div>
           <p className="text-xs text-[#F1CE7C]">บันทึกอัตโนมัติในเครื่องของคุณ</p>
           <h2 className="mt-0.5 font-display text-xl font-semibold text-[#FAF6ED] sm:text-2xl">
-            ประวัติโพย และตรวจผลหลังหวยออก
+            ประวัติโพย และตรวจผลประจำงวด
           </h2>
         </div>
         <span className="font-mono text-xs text-[#ABA3C7] tabular-nums">
@@ -103,7 +103,7 @@ export default function SlipHistorySection({
 
       {slips.length === 0 ? (
         <p className="mt-5 text-sm text-[#ABA3C7]">
-          ยังไม่มีประวัติโพย เมื่อคุณเปิดโพยพรายกระซิบ ระบบจะบันทึกไว้ที่นี่เพื่อให้กลับมาตรวจผลรางวัลหลังงวดออกได้ทันที
+          ยังไม่มีประวัติโพย เมื่อคุณเปิดโพยพรายกระซิบ ระบบจะบันทึกไว้ที่นี่เพื่อให้กลับมาตรวจผลประจำงวดได้ทันที
         </p>
       ) : (
         <div className="mt-4 divide-y divide-[#E5C170]/16">
@@ -147,15 +147,15 @@ export default function SlipHistorySection({
 
                     <div className="mt-1.5 flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono text-sm tabular-nums text-[#FCEAB7]">
                       <span>
-                        <span className="font-sans text-xs text-[#9E96BC]">6 ตัว: </span>
+                        <span className="font-sans text-xs text-[#9E96BC]">เลขมงคล: </span>
                         <strong>{record.result.firstPrize6}</strong>
                       </span>
                       <span>
-                        <span className="font-sans text-xs text-[#9E96BC]">ท้าย 2 ตัว: </span>
+                        <span className="font-sans text-xs text-[#9E96BC]">2 ตัว: </span>
                         <strong>{record.result.backTwo.join(' / ')}</strong>
                       </span>
                       <span className="hidden sm:inline text-[#D5CFE8]">
-                        <span className="font-sans text-xs text-[#9E96BC]">ท้าย 3 ตัว: </span>
+                        <span className="font-sans text-xs text-[#9E96BC]">3 ตัวท้าย: </span>
                         {record.result.backThree.join(' / ')}
                       </span>
                     </div>
@@ -202,7 +202,7 @@ export default function SlipHistorySection({
                       </p>
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                         <div className="col-span-2 sm:col-span-1 lg:col-span-2">
-                          <label className="block text-[11px] text-[#ABA3C7]">รางวัลที่ 1 (6 หลัก)</label>
+                          <label className="block text-[11px] text-[#ABA3C7]">เลข 6 หลักประจำงวด</label>
                           <input
                             type="text"
                             inputMode="numeric"
@@ -219,7 +219,7 @@ export default function SlipHistorySection({
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] text-[#ABA3C7]">เลขท้าย 2 ตัว</label>
+                          <label className="block text-[11px] text-[#ABA3C7]">เลข 2 ตัว</label>
                           <input
                             type="text"
                             inputMode="numeric"
@@ -236,7 +236,7 @@ export default function SlipHistorySection({
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] text-[#ABA3C7]">หน้า 3 ตัว (1)</label>
+                          <label className="block text-[11px] text-[#ABA3C7]">3 ตัวหน้า (1)</label>
                           <input
                             type="text"
                             inputMode="numeric"
@@ -253,7 +253,7 @@ export default function SlipHistorySection({
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] text-[#ABA3C7]">ท้าย 3 ตัว (1)</label>
+                          <label className="block text-[11px] text-[#ABA3C7]">3 ตัวท้าย (1)</label>
                           <input
                             type="text"
                             inputMode="numeric"
@@ -270,7 +270,7 @@ export default function SlipHistorySection({
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] text-[#ABA3C7]">ท้าย 3 ตัว (2)</label>
+                          <label className="block text-[11px] text-[#ABA3C7]">3 ตัวท้าย (2)</label>
                           <input
                             type="text"
                             inputMode="numeric"

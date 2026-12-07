@@ -2,11 +2,15 @@ import { FormEvent, useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Award,
+  Check,
+  ExternalLink,
   Heart,
+  Link2,
   LogIn,
   LogOut,
   MessageCircle,
   Send,
+  ShieldCheck,
   Star,
   Trash2,
 } from 'lucide-react';
@@ -16,23 +20,33 @@ import {
   createCommunityReview,
   loadReviewComments,
   removeReview,
+  removeReviewComment,
   ReviewCommentItem,
   ReviewItem,
   subscribeToReviews,
   toggleReviewLike,
 } from '../lib/communityService';
+import {
+  getShareableExternalUrl,
+  InAppBrowserInfo,
+  openInExternalBrowser,
+} from '../utils/inAppBrowser';
 import { CornerFiligree } from './PhraiMotifs';
 
 interface CommunityReviewsSectionProps {
   user: User | null;
   authReady: boolean;
+  anonymousAuthDisabled: boolean;
+  inAppInfo: InAppBrowserInfo;
   defaultDrawLabel: string;
   onSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
 }
 
-const PRIZE_PRESETS = ['เลขท้าย 2 ตัว', 'เลขท้าย 3 ตัว', 'เลขหน้า 3 ตัว', 'รางวัลที่ 1 / ข้างเคียง'];
+const PRIZE_PRESETS = ['เลขมงคล 2 ตัว', 'เลขมงคล 3 ตัวท้าย', 'เลขมงคล 3 ตัวหน้า', 'เลขมงคล'];
 const ADMIN_EMAIL = 'ryojung2558@gmail.com';
+const NICKNAME_STORAGE_KEY = 'phrai_krasip_nickname_v1';
+const POST_COOLDOWN_MS = 20000;
 
 function formatRelativeTime(ts: { toDate: () => Date } | null): string {
   if (!ts) return 'เมื่อสักครู่';
@@ -47,9 +61,29 @@ function formatRelativeTime(ts: { toDate: () => Date } | null): string {
   return date.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' });
 }
 
+function loadSavedNickname(): string {
+  try {
+    return localStorage.getItem(NICKNAME_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function saveNickname(name: string): void {
+  try {
+    if (name.trim()) {
+      localStorage.setItem(NICKNAME_STORAGE_KEY, name.trim().slice(0, 50));
+    }
+  } catch {
+    // Ignore private-mode storage limits
+  }
+}
+
 export default function CommunityReviewsSection({
   user,
   authReady,
+  anonymousAuthDisabled,
+  inAppInfo,
   defaultDrawLabel,
   onSignIn,
   onSignOut,
@@ -59,14 +93,15 @@ export default function CommunityReviewsSection({
   const [filterMode, setFilterMode] = useState<'all' | 'wins'>('all');
 
   // Review composer state
-  const [authorName, setAuthorName] = useState('');
+  const [authorName, setAuthorName] = useState<string>(() => loadSavedNickname());
   const [rating, setRating] = useState<number>(5);
   const [didWin, setDidWin] = useState<boolean>(false);
-  const [prizeLabel, setPrizeLabel] = useState<string>('เลขท้าย 2 ตัว');
+  const [prizeLabel, setPrizeLabel] = useState<string>('เลขมงคล 2 ตัว');
   const [luckyNumberHit, setLuckyNumberHit] = useState<string>('');
   const [message, setMessage] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
   const [formNotice, setFormNotice] = useState<string>('');
+  const [lastPostedAt, setLastPostedAt] = useState<number>(0);
 
   // Likes & Comments local caches
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
@@ -77,12 +112,18 @@ export default function CommunityReviewsSection({
   const [commentDraft, setCommentDraft] = useState<string>('');
   const [sendingComment, setSendingComment] = useState<boolean>(false);
   const [authLoading, setAuthLoading] = useState(false);
+  const [copiedShareLink, setCopiedShareLink] = useState(false);
 
+  const isGuestSession = Boolean(user?.isAnonymous);
+  const isGoogleMember = Boolean(user && !user.isAnonymous);
+  const isAdmin = Boolean(user && !user.isAnonymous && user.emailVerified && user.email === ADMIN_EMAIL);
+
+  // Sync default display name from Google account when signed in with Google
   useEffect(() => {
-    if (user?.displayName && !authorName) {
+    if (isGoogleMember && user?.displayName && !authorName) {
       setAuthorName(user.displayName.slice(0, 50));
     }
-  }, [user, authorName]);
+  }, [isGoogleMember, user, authorName]);
 
   useEffect(() => {
     const unsub = subscribeToReviews((list) => {
@@ -92,36 +133,68 @@ export default function CommunityReviewsSection({
     return unsub;
   }, []);
 
+  const activeUid = user?.uid ?? null;
+
   useEffect(() => {
-    if (!user || reviews.length === 0) {
+    if (!user || !activeUid || reviews.length === 0) {
       setLikedIds({});
       return;
     }
     let cancelled = false;
-    Promise.all(
-      reviews.slice(0, 15).map(async (r) => {
-        try {
-          const liked = await checkUserLikedReview(r.id, user.uid);
-          return [r.id, liked] as const;
-        } catch {
-          return [r.id, false] as const;
-        }
-      })
-    ).then((entries) => {
+
+    const loadLikes = async () => {
+      try {
+        await user.getIdToken();
+      } catch {
+        return;
+      }
+      if (cancelled) return;
+
+      const entries = await Promise.all(
+        reviews.slice(0, 15).map(async (r) => {
+          try {
+            const liked = await checkUserLikedReview(r.id, activeUid);
+            return [r.id, liked] as const;
+          } catch {
+            return [r.id, false] as const;
+          }
+        })
+      );
       if (cancelled) return;
       const next: Record<string, boolean> = {};
       entries.forEach(([id, liked]) => {
         next[id] = liked;
       });
       setLikedIds(next);
-    });
+    };
+
+    loadLikes();
 
     return () => {
       cancelled = true;
     };
-  }, [user, reviews.length]);
+  }, [activeUid, reviews.length]);
+
+  const handleCopyLineLink = () => {
+    const url = getShareableExternalUrl();
+    if (navigator.clipboard?.writeText && url) {
+      navigator.clipboard.writeText(url).catch(() => {});
+    }
+    setCopiedShareLink(true);
+    window.setTimeout(() => setCopiedShareLink(false), 2000);
+  };
 
   const handleSignInClick = async () => {
+    if (inAppInfo.isInApp) {
+      const opened = openInExternalBrowser(inAppInfo);
+      if (!opened) {
+        setFormNotice(
+          `เบราว์เซอร์ในแอป ${inAppInfo.appName} ไม่รองรับหน้าต่างล็อกอิน Google กรุณากดจุด ⋮ หรือปุ่มแชร์แล้วเลือก "เปิดใน Chrome / Safari" (หรือเขียนรีวิวแบบตั้งชื่อเล่นได้เลยทันทีโดยไม่ต้องล็อกอินครับ)`
+        );
+      }
+      return;
+    }
+
     setAuthLoading(true);
     setFormNotice('');
     try {
@@ -134,12 +207,12 @@ export default function CommunityReviewsSection({
       if (code === 'auth/unauthorized-domain') {
         const host = typeof window !== 'undefined' ? window.location.hostname : 'โดเมนนี้';
         setFormNotice(
-          `โดเมน ${host} ยังไม่ได้เพิ่มใน Firebase Authentication → Settings → Authorized domains (เพิ่มแล้วล็อกอินได้ทันที)`
+          `โดเมน ${host} ยังไม่ได้เพิ่มใน Firebase Authentication → Settings → Authorized domains`
         );
       } else if (code === 'auth/popup-closed-by-user') {
         setFormNotice('ยกเลิกการเข้าสู่ระบบแล้ว');
       } else {
-        setFormNotice('ไม่สามารถเข้าสู่ระบบได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง');
+        setFormNotice('ไม่สามารถเข้าสู่ระบบ Google ได้ในขณะนี้ คุณสามารถตั้งชื่อเล่นแล้วรีวิวได้เลยทันทีครับ');
       }
     } finally {
       setAuthLoading(false);
@@ -149,18 +222,37 @@ export default function CommunityReviewsSection({
   const handleReviewSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!user) {
-      setFormNotice('กรุณาเข้าสู่ระบบด้วย Google ก่อนเขียนรีวิว');
+      setFormNotice(
+        anonymousAuthDisabled
+          ? 'ระบบรีวิวแบบไม่ต้องล็อกอินยังไม่ได้เปิดใช้งาน (แอดมินสามารถเปิดสวิตช์ Anonymous ใน Firebase Console → Authentication → Sign-in method หรือกดเข้าสู่ระบบ Google ด้านบน)'
+          : 'กำลังเตรียมระบบสมาชิก กรุณารอสักครู่แล้วกดส่งอีกครั้ง'
+      );
+      return;
+    }
+    const cleanName = authorName.trim();
+    if (isGuestSession && cleanName.length < 1) {
+      setFormNotice('กรุณาตั้งชื่อเล่นก่อนส่งรีวิว (เช่น พี่บอย, แม่หมอปุ๊ก, สายมูนำโชค)');
       return;
     }
     if (message.trim().length < 2) {
       setFormNotice('กรุณาพิมพ์ข้อความรีวิวอย่างน้อย 2 ตัวอักษร');
       return;
     }
+    const now = Date.now();
+    if (!isAdmin && now - lastPostedAt < POST_COOLDOWN_MS) {
+      const waitSec = Math.ceil((POST_COOLDOWN_MS - (now - lastPostedAt)) / 1000);
+      setFormNotice(`กรุณารออีก ${waitSec} วินาทีก่อนส่งรีวิวถัดไปครับ`);
+      return;
+    }
+
     setSubmitting(true);
     setFormNotice('');
+    const finalName = cleanName || user.displayName || 'สมาชิกพรายกระซิบ';
+    saveNickname(finalName);
+
     try {
       await createCommunityReview(user, {
-        authorName: authorName.trim() || user.displayName || 'แฟนหวยพรายกระซิบ',
+        authorName: finalName,
         rating,
         didWin,
         prizeLabel: didWin ? prizeLabel : '',
@@ -168,6 +260,7 @@ export default function CommunityReviewsSection({
         luckyNumberHit: didWin ? luckyNumberHit : '',
         message: message.trim(),
       });
+      setLastPostedAt(Date.now());
       setMessage('');
       setLuckyNumberHit('');
       setDidWin(false);
@@ -182,7 +275,7 @@ export default function CommunityReviewsSection({
 
   const handleToggleLike = async (reviewId: string) => {
     if (!user) {
-      setFormNotice('กรุณาเข้าสู่ระบบด้วย Google เพื่อกดถูกใจและร่วมยินดี');
+      setFormNotice('กรุณาเข้าสู่ระบบเพื่อกดถูกใจและร่วมยินดี');
       return;
     }
     if (likingId === reviewId) return;
@@ -218,9 +311,11 @@ export default function CommunityReviewsSection({
   const handleAddComment = async (e: FormEvent, reviewId: string) => {
     e.preventDefault();
     if (!user || !commentDraft.trim() || sendingComment) return;
+    const commentAuthor = authorName.trim() || user.displayName || 'สมาชิกพรายกระซิบ';
+    saveNickname(commentAuthor);
     setSendingComment(true);
     try {
-      await addReviewComment(reviewId, user, commentDraft.trim());
+      await addReviewComment(reviewId, user, commentDraft.trim(), commentAuthor);
       setCommentDraft('');
       const refreshed = await loadReviewComments(reviewId);
       setCommentsByReview((prev) => ({ ...prev, [reviewId]: refreshed }));
@@ -239,10 +334,18 @@ export default function CommunityReviewsSection({
     }
   };
 
+  const handleDeleteComment = async (reviewId: string, commentId: string) => {
+    try {
+      await removeReviewComment(reviewId, commentId, isAdmin);
+      const refreshed = await loadReviewComments(reviewId);
+      setCommentsByReview((prev) => ({ ...prev, [reviewId]: refreshed }));
+    } catch {
+      // Logged via handleFirestoreError
+    }
+  };
+
   const visibleReviews =
     filterMode === 'wins' ? reviews.filter((r) => r.didWin) : reviews;
-
-  const isAdmin = Boolean(user?.emailVerified && user.email === ADMIN_EMAIL);
 
   return (
     <section
@@ -258,48 +361,71 @@ export default function CommunityReviewsSection({
         <div>
           <p className="text-xs font-medium text-[#F1CE7C]">ชุมชนคนรักโชคลาภ · แชร์ผลและร่วมยินดี</p>
           <h2 className="mt-1 font-display text-xl font-semibold text-[#FAF6ED] sm:text-2xl">
-            เสียงรีวิวจากแฟนหวยพรายกระซิบ
+            เสียงรีวิวจากสมาชิกพรายกระซิบ
           </h2>
         </div>
 
-        <div className="flex items-center gap-1 self-start border border-[#E5C170]/25 bg-[#100B24] p-1 sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
-            onClick={() => setFilterMode('all')}
-            className={`whitespace-nowrap shrink-0 px-3 py-1.5 text-xs font-medium transition-colors ${
-              filterMode === 'all'
-                ? 'gold-shimmer-btn font-semibold text-[#120B26]'
-                : 'text-[#ABA3C7] hover:text-[#FCEAB7]'
-            }`}
+            onClick={handleCopyLineLink}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border border-[#E5C170]/35 bg-[#100B24] px-3 py-1.5 text-xs text-[#F5DC9B] transition-colors hover:border-[#FCEAB7]"
+            title="คัดลอกลิงก์ชวนเพื่อนที่เปิดผ่าน LINE แล้วเด้งเข้าเบราว์เซอร์จริงอัตโนมัติ"
           >
-            ทั้งหมด ({reviews.length})
+            {copiedShareLink ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-emerald-300" />
+                <span>คัดลอกลิงก์แชร์แล้ว</span>
+              </>
+            ) : (
+              <>
+                <Link2 className="h-3.5 w-3.5" />
+                <span>คัดลอกลิงก์แชร์เข้า LINE</span>
+              </>
+            )}
           </button>
-          <button
-            type="button"
-            onClick={() => setFilterMode('wins')}
-            className={`whitespace-nowrap shrink-0 px-3 py-1.5 text-xs font-medium transition-colors ${
-              filterMode === 'wins'
-                ? 'gold-shimmer-btn font-semibold text-[#120B26]'
-                : 'text-[#ABA3C7] hover:text-[#FCEAB7]'
-            }`}
-          >
-            เข้าเป้า / ถูกรางวัล ({reviews.filter((r) => r.didWin).length})
-          </button>
+
+          <div className="flex items-center gap-1 border border-[#E5C170]/25 bg-[#100B24] p-1">
+            <button
+              type="button"
+              onClick={() => setFilterMode('all')}
+              className={`whitespace-nowrap shrink-0 px-3 py-1.5 text-xs font-medium transition-colors ${
+                filterMode === 'all'
+                  ? 'gold-shimmer-btn font-semibold text-[#120B26]'
+                  : 'text-[#ABA3C7] hover:text-[#FCEAB7]'
+              }`}
+            >
+              ทั้งหมด ({reviews.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode('wins')}
+              className={`whitespace-nowrap shrink-0 px-3 py-1.5 text-xs font-medium transition-colors ${
+                filterMode === 'wins'
+                  ? 'gold-shimmer-btn font-semibold text-[#120B26]'
+                  : 'text-[#ABA3C7] hover:text-[#FCEAB7]'
+              }`}
+            >
+              เข้าเป้า / ถูกรางวัล ({reviews.filter((r) => r.didWin).length})
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Sign-in Prompt OR Review Composer */}
+      {/* Instant Review Composer (Anonymous with Nickname OR Verified Google Member) */}
       <div className="mt-6 border border-[#E5C170]/25 bg-[#100B24]/95 p-5">
         {!authReady ? (
-          <p className="text-xs text-[#9E96BC]">กำลังเชื่อมต่อระบบสมาชิก...</p>
+          <p className="text-xs text-[#9E96BC]">กำลังเชื่อมต่อระบบชุมชน...</p>
         ) : !user ? (
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-sm font-medium text-[#FAF6ED]">
-                ถูกรางวัลหรือชอบแนวทางจากพรายกระซิบ? มารีวิวและพูดคุยกับเพื่อนคอหวยกันได้ครับ
+                ชอบแนวทางหรือมีประสบการณ์ดี ๆ จากพรายกระซิบ? มารีวิวและพูดคุยกับเพื่อนสมาชิกกันได้ครับ
               </p>
               <p className="mt-0.5 text-xs text-[#ABA3C7]">
-                เข้าสู่ระบบด้วย Google เพื่อเขียนรีวิว กดถูกใจ ร่วมยินดี และนับเข้าสู่สถิติสมาชิกพรายกระซิบ
+                {anonymousAuthDisabled
+                  ? 'แอดมินสามารถเปิดสวิตช์ Anonymous ใน Firebase Console → Authentication → Sign-in method เพื่อให้เพื่อนรีวิวแบบตั้งชื่อเล่นได้ทันทีโดยไม่ต้องล็อกอิน'
+                  : 'เข้าสู่ระบบด้วย Google เพื่อเขียนรีวิว กดถูกใจ และร่วมยินดีกับเพื่อนสมาชิก'}
               </p>
             </div>
             <button
@@ -308,30 +434,76 @@ export default function CommunityReviewsSection({
               disabled={authLoading}
               className="gold-shimmer-btn inline-flex items-center justify-center gap-2 self-start whitespace-nowrap shrink-0 px-4 py-2.5 text-xs font-semibold text-[#120B26] disabled:opacity-50 sm:self-center"
             >
-              <LogIn className="h-3.5 w-3.5" />
-              <span>{authLoading ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบด้วย Google'}</span>
+              {inAppInfo.isInApp ? (
+                <>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>เปิดใน Chrome / Safari เพื่อล็อกอิน</span>
+                </>
+              ) : (
+                <>
+                  <LogIn className="h-3.5 w-3.5" />
+                  <span>{authLoading ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบด้วย Google'}</span>
+                </>
+              )}
             </button>
           </div>
         ) : (
           <form onSubmit={handleReviewSubmit} className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-[#D5CFE8]">
-                เขียนรีวิวในชื่อ <strong className="text-[#FCEAB7]">{user.displayName || 'สมาชิก'}</strong>
-              </span>
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="inline-flex items-center gap-1 text-xs text-[#9E96BC] transition-colors hover:text-[#FCEAB7]"
-              >
-                <LogOut className="h-3 w-3" />
-                <span>ออกจากระบบ</span>
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5C170]/14 pb-3">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                {isGoogleMember ? (
+                  <>
+                    <ShieldCheck className="h-3.5 w-3.5 text-[#67E8F9]" />
+                    <span className="text-[#D5CFE8]">
+                      บัญชี Google:{' '}
+                      <strong className="text-[#FCEAB7]">{user.displayName || 'สมาชิก'}</strong>
+                    </span>
+                    {isAdmin && (
+                      <span className="text-[#67E8F9]">· ผู้ดูแลระบบ (ลบรีวิว/คอมเมนต์ได้)</span>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-[#D5CFE8]">
+                    เขียนรีวิวแบบไม่ต้องล็อกอิน · ตั้งชื่อเล่นเองได้ทันที
+                  </span>
+                )}
+              </div>
+
+              {isGoogleMember ? (
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="inline-flex items-center gap-1 text-xs text-[#9E96BC] transition-colors hover:text-[#FCEAB7]"
+                >
+                  <LogOut className="h-3 w-3" />
+                  <span>ออกจากบัญชี Google</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSignInClick}
+                  disabled={authLoading}
+                  className="inline-flex items-center gap-1.5 text-xs text-[#F1CE7C] transition-colors hover:text-[#FFF0C4]"
+                >
+                  {inAppInfo.isInApp ? (
+                    <>
+                      <ExternalLink className="h-3 w-3" />
+                      <span>เปิดใน Chrome / Safari (สำหรับแอดมิน)</span>
+                    </>
+                  ) : (
+                    <>
+                      <LogIn className="h-3 w-3" />
+                      <span>{authLoading ? 'กำลังเข้าสู่ระบบ...' : 'เข้าสู่ระบบ Google (ไม่บังคับ)'}</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label htmlFor="review-author" className="block text-xs text-[#ABA3C7]">
-                  ชื่อเล่นที่แสดงในรีวิว
+                  ตั้งชื่อเล่นที่จะแสดงในรีวิว {isGuestSession && <span className="text-[#F1CE7C]">*</span>}
                 </label>
                 <input
                   id="review-author"
@@ -339,7 +511,7 @@ export default function CommunityReviewsSection({
                   maxLength={50}
                   value={authorName}
                   onChange={(e) => setAuthorName(e.target.value)}
-                  placeholder="เช่น แม่หมอปุ๊ก / คุณบอย"
+                  placeholder="เช่น พี่บอย, แม่หมอปุ๊ก, สายมูนำโชค"
                   className="mt-1 w-full border border-[#DFB45F]/30 bg-[#171133] px-3 py-2 text-sm text-[#FAF6ED] placeholder:text-[#787099] focus:border-[#F5DC9B] focus:outline-none"
                 />
               </div>
@@ -462,16 +634,16 @@ export default function CommunityReviewsSection({
       {/* Live Reviews List */}
       <div className="mt-6">
         {loadingReviews ? (
-          <p className="py-8 text-center text-sm text-[#ABA3C7]">กำลังโหลดรีวิวจากแฟนหวย...</p>
+          <p className="py-8 text-center text-sm text-[#ABA3C7]">กำลังโหลดรีวิวจากผู้ใช้งาน...</p>
         ) : visibleReviews.length === 0 ? (
           <div className="border border-dashed border-[#E5C170]/28 px-5 py-10 text-center">
             <p className="font-display text-base font-medium text-[#FAF6ED]">
               {filterMode === 'wins'
-                ? 'ยังไม่มีรีวิวถูกรางวัลในหมวดนี้'
+                ? 'ยังไม่มีรีวิวเข้าเป้าในหมวดนี้'
                 : 'เป็นคนแรกที่มารีวิวและเปิดประเดิมโชคลาภให้ชุมชนพรายกระซิบ'}
             </p>
             <p className="mt-1 text-xs text-[#9E96BC]">
-              หลังหวยออกอย่าลืมแวะมาบอกเล่าความปังหรือร่วมยินดีกับเพื่อนสมาชิกนะครับ
+              แวะมาบอกเล่าประสบการณ์หรือร่วมยินดีกับเพื่อนสมาชิกได้เสมอนะครับ
             </p>
           </div>
         ) : (
@@ -518,6 +690,7 @@ export default function CommunityReviewsSection({
                         type="button"
                         onClick={() => handleDeleteReview(rev.id)}
                         aria-label="ลบรีวิว"
+                        title={isAdmin ? 'ลบรีวิว (ผู้ดูแลระบบ)' : 'ลบรีวิวของคุณ'}
                         className="p-1 text-[#857CA6] transition-colors hover:text-rose-300"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -566,37 +739,66 @@ export default function CommunityReviewsSection({
                         <p className="text-xs text-[#9E96BC]">ยังไม่มีความคิดเห็น มาร่วมแสดงความยินดีหรือพูดคุยกันได้ครับ</p>
                       ) : (
                         <ul className="space-y-2.5">
-                          {comments.map((c) => (
-                            <li key={c.id} className="text-xs leading-relaxed">
-                              <span className="font-semibold text-[#FCEAB7]">{c.authorName}</span>
-                              <span className="mx-1.5 text-[#4F447A]">·</span>
-                              <span className="text-[#8E86AD]">{formatRelativeTime(c.createdAt)}</span>
-                              <p className="mt-0.5 text-[#D5CFE8]">{c.text}</p>
-                            </li>
-                          ))}
+                          {comments.map((c) => {
+                            const canDeleteComment = Boolean(
+                              user && (user.uid === c.authorId || isAdmin)
+                            );
+                            return (
+                              <li key={c.id} className="flex items-start justify-between gap-2 text-xs leading-relaxed">
+                                <div className="min-w-0">
+                                  <span className="font-semibold text-[#FCEAB7]">{c.authorName}</span>
+                                  <span className="mx-1.5 text-[#4F447A]">·</span>
+                                  <span className="text-[#8E86AD]">{formatRelativeTime(c.createdAt)}</span>
+                                  <p className="mt-0.5 text-[#D5CFE8]">{c.text}</p>
+                                </div>
+                                {canDeleteComment && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteComment(rev.id, c.id)}
+                                    aria-label="ลบความคิดเห็น"
+                                    className="shrink-0 p-1 text-[#7D74A3] transition-colors hover:text-rose-300"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </li>
+                            );
+                          })}
                         </ul>
                       )}
 
                       {user ? (
                         <form
                           onSubmit={(e) => handleAddComment(e, rev.id)}
-                          className="mt-3 flex items-center gap-2"
+                          className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center"
                         >
-                          <input
-                            type="text"
-                            maxLength={300}
-                            value={commentDraft}
-                            onChange={(e) => setCommentDraft(e.target.value)}
-                            placeholder="พิมพ์แสดงความยินดีหรือพูดคุย..."
-                            className="min-w-0 flex-1 border border-[#DFB45F]/30 bg-[#171133] px-3 py-2 text-xs text-[#FAF6ED] placeholder:text-[#787099] focus:border-[#F5DC9B] focus:outline-none"
-                          />
-                          <button
-                            type="submit"
-                            disabled={sendingComment || !commentDraft.trim()}
-                            className="gold-shimmer-btn whitespace-nowrap shrink-0 px-3.5 py-2 text-xs font-semibold text-[#120B26] disabled:opacity-50"
-                          >
-                            ส่ง
-                          </button>
+                          {isGuestSession && (
+                            <input
+                              type="text"
+                              maxLength={50}
+                              value={authorName}
+                              onChange={(e) => setAuthorName(e.target.value)}
+                              placeholder="ชื่อเล่นของคุณ"
+                              className="border border-[#DFB45F]/30 bg-[#171133] px-3 py-2 text-xs text-[#FAF6ED] placeholder:text-[#787099] focus:border-[#F5DC9B] focus:outline-none sm:w-36"
+                            />
+                          )}
+                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <input
+                              type="text"
+                              maxLength={300}
+                              value={commentDraft}
+                              onChange={(e) => setCommentDraft(e.target.value)}
+                              placeholder="พิมพ์แสดงความยินดีหรือพูดคุย..."
+                              className="min-w-0 flex-1 border border-[#DFB45F]/30 bg-[#171133] px-3 py-2 text-xs text-[#FAF6ED] placeholder:text-[#787099] focus:border-[#F5DC9B] focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={sendingComment || !commentDraft.trim()}
+                              className="gold-shimmer-btn whitespace-nowrap shrink-0 px-3.5 py-2 text-xs font-semibold text-[#120B26] disabled:opacity-50"
+                            >
+                              ส่ง
+                            </button>
+                          </div>
                         </form>
                       ) : (
                         <button

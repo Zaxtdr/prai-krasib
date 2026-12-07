@@ -3,7 +3,7 @@
 ## 1. Data Invariants
 1. Default-deny catch-all (`match /{document=**}`) blocks all unspecified paths.
 2. Zero PII (emails, phone numbers, addresses) is stored in any public collection (`reviews`, `comments`, `appStats`).
-3. Every write operation requires a verified authenticated user (`request.auth != null && request.auth.token.email_verified == true`).
+3. Every write operation requires an authenticated Firebase session (`request.auth != null`) via either Firebase Anonymous Auth (`sign_in_provider == 'anonymous'`) for frictionless mobile/WebView reviews or verified Google Auth (`email_verified == true`). Admin moderation (`isBootstrapAdmin()`) strictly requires `email_verified == true` and `email == 'ryojung2558@gmail.com'`.
 4. Every string field enforces strict `.size()` bounds synchronized verbatim with `firebase-blueprint.json`.
 5. Every timestamp (`createdAt`, `updatedAt`) is strictly validated against `request.time`.
 6. Subcollections (`likes`, `comments`) enforce the Master Gate by verifying the parent `/reviews/{reviewId}` document exists.

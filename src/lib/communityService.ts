@@ -14,7 +14,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 export interface AppStatsData {
   totalUsers: number;
@@ -97,18 +97,30 @@ export function subscribeToAppStats(
   );
 }
 
+function isAllowedMember(user: User): boolean {
+  return Boolean(user.isAnonymous || user.emailVerified);
+}
+
+function isCurrentAuthUid(uid: string): boolean {
+  return Boolean(auth.currentUser && auth.currentUser.uid === uid);
+}
+
 /**
- * Counts each verified member once in `memberVisits/{uid}` and atomically increments `appStats/global.totalUsers`.
+ * Counts each authenticated member (anonymous or Google-verified) once in `memberVisits/{uid}`
+ * and atomically increments `appStats/global.totalUsers`.
  */
 export async function registerMemberVisit(user: User): Promise<void> {
-  if (!user.emailVerified) return;
+  if (!isAllowedMember(user) || !isCurrentAuthUid(user.uid)) return;
   const memberPath = `memberVisits/${user.uid}`;
   const memberRef = doc(db, 'memberVisits', user.uid);
   const statsRef = doc(db, 'appStats', 'global');
 
   try {
+    await user.getIdToken();
+    if (!isCurrentAuthUid(user.uid)) return;
+
     const [memberSnap, statsSnap] = await Promise.all([getDoc(memberRef), getDoc(statsRef)]);
-    if (memberSnap.exists()) return;
+    if (!isCurrentAuthUid(user.uid) || memberSnap.exists()) return;
 
     const safeName = sanitizeString(user.displayName || 'สมาชิกพรายกระซิบ', 60) || 'สมาชิกพรายกระซิบ';
     const batch = writeBatch(db);
@@ -135,23 +147,31 @@ export async function registerMemberVisit(user: User): Promise<void> {
       });
     }
 
+    if (!isCurrentAuthUid(user.uid)) return;
     await batch.commit();
   } catch (error) {
+    // Ignore benign race if auth session rotated to another UID mid-flight
+    if (!isCurrentAuthUid(user.uid)) return;
     handleFirestoreError(error, OperationType.WRITE, memberPath);
   }
 }
 
 /**
- * Increments global `totalSlips` and member's `slipsOpened` when a verified user reveals a slip.
+ * Increments global `totalSlips` and member's `slipsOpened` when a member reveals a slip.
  */
 export async function recordSlipOpened(user: User): Promise<void> {
-  if (!user.emailVerified) return;
+  if (!isAllowedMember(user) || !isCurrentAuthUid(user.uid)) return;
   const statsPath = 'appStats/global';
   const statsRef = doc(db, 'appStats', 'global');
   const memberRef = doc(db, 'memberVisits', user.uid);
 
   try {
+    await user.getIdToken();
+    if (!isCurrentAuthUid(user.uid)) return;
+
     const [statsSnap, memberSnap] = await Promise.all([getDoc(statsRef), getDoc(memberRef)]);
+    if (!isCurrentAuthUid(user.uid)) return;
+
     const batch = writeBatch(db);
 
     if (statsSnap.exists()) {
@@ -184,8 +204,10 @@ export async function recordSlipOpened(user: User): Promise<void> {
       });
     }
 
+    if (!isCurrentAuthUid(user.uid)) return;
     await batch.commit();
   } catch (error) {
+    if (!isCurrentAuthUid(user.uid)) return;
     handleFirestoreError(error, OperationType.WRITE, statsPath);
   }
 }
@@ -249,7 +271,7 @@ export async function createCommunityReview(
   const reviewRef = doc(db, 'reviews', reviewId);
   const statsRef = doc(db, 'appStats', 'global');
 
-  const safeAuthorName = sanitizeString(input.authorName || user.displayName || 'แฟนหวยพรายกระซิบ', 50);
+  const safeAuthorName = sanitizeString(input.authorName || user.displayName || 'สมาชิกพรายกระซิบ', 50);
   const safeMessage = sanitizeString(input.message, 500);
   const safePrize = input.didWin ? sanitizeString(input.prizeLabel || 'เข้าเป้ารางวัล', 60) : '';
   const safeHitNum = input.didWin ? sanitizeString(input.luckyNumberHit.replace(/[^\d\s\-/]/g, ''), 12) : '';
@@ -262,7 +284,7 @@ export async function createCommunityReview(
 
     batch.set(reviewRef, {
       authorId: user.uid,
-      authorName: safeAuthorName.length >= 1 ? safeAuthorName : 'แฟนหวย',
+      authorName: safeAuthorName.length >= 1 ? safeAuthorName : 'สมาชิก',
       rating: safeRating,
       didWin: Boolean(input.didWin),
       prizeLabel: safePrize,
@@ -309,11 +331,13 @@ export async function createCommunityReview(
  * Checks whether the current user has liked a specific review.
  */
 export async function checkUserLikedReview(reviewId: string, userId: string): Promise<boolean> {
+  if (!isCurrentAuthUid(userId)) return false;
   const likePath = `reviews/${reviewId}/likes/${userId}`;
   try {
     const snap = await getDoc(doc(db, 'reviews', reviewId, 'likes', userId));
     return snap.exists();
   } catch (error) {
+    if (!isCurrentAuthUid(userId)) return false;
     handleFirestoreError(error, OperationType.GET, likePath);
   }
 }
@@ -325,8 +349,9 @@ export async function toggleReviewLike(
   reviewId: string,
   user: User
 ): Promise<boolean> {
-  const likePath = `reviews/${reviewId}/likes/${user.uid}`;
-  const likeRef = doc(db, 'reviews', reviewId, 'likes', user.uid);
+  const activeUser = auth.currentUser ?? user;
+  const likePath = `reviews/${reviewId}/likes/${activeUser.uid}`;
+  const likeRef = doc(db, 'reviews', reviewId, 'likes', activeUser.uid);
   const reviewRef = doc(db, 'reviews', reviewId);
 
   try {
@@ -343,7 +368,7 @@ export async function toggleReviewLike(
       return false;
     } else {
       batch.set(likeRef, {
-        userId: user.uid,
+        userId: activeUser.uid,
         reviewId,
         createdAt: serverTimestamp(),
       });
@@ -377,7 +402,7 @@ export async function loadReviewComments(reviewId: string): Promise<ReviewCommen
         id: d.id,
         reviewId: String(data.reviewId ?? reviewId),
         authorId: String(data.authorId ?? ''),
-        authorName: String(data.authorName ?? 'แฟนหวย'),
+        authorName: String(data.authorName ?? 'สมาชิก'),
         text: String(data.text ?? ''),
         isPublished: Boolean(data.isPublished),
         createdAt: (data.createdAt as Timestamp | null) ?? null,
@@ -395,12 +420,13 @@ export async function loadReviewComments(reviewId: string): Promise<ReviewCommen
 }
 
 /**
- * Adds a comment under a review and atomically increments `commentsCount`.
+ * Adds a comment under a review (supports custom nickname for anonymous users) and atomically increments `commentsCount`.
  */
 export async function addReviewComment(
   reviewId: string,
   user: User,
-  text: string
+  text: string,
+  customAuthorName?: string
 ): Promise<void> {
   const commentId = generateSafeDocId('cmt');
   const commentPath = `reviews/${reviewId}/comments/${commentId}`;
@@ -408,7 +434,8 @@ export async function addReviewComment(
   const reviewRef = doc(db, 'reviews', reviewId);
 
   const safeText = sanitizeString(text, 300);
-  const safeAuthor = sanitizeString(user.displayName || 'แฟนหวยพรายกระซิบ', 50) || 'แฟนหวย';
+  const safeAuthor =
+    sanitizeString(customAuthorName || user.displayName || 'สมาชิกพรายกระซิบ', 50) || 'สมาชิก';
 
   try {
     const batch = writeBatch(db);
@@ -434,6 +461,37 @@ export async function removeReview(reviewId: string): Promise<void> {
   const path = `reviews/${reviewId}`;
   try {
     await deleteDoc(doc(db, 'reviews', reviewId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function removeReviewComment(
+  reviewId: string,
+  commentId: string,
+  decrementAsAdmin: boolean
+): Promise<void> {
+  const path = `reviews/${reviewId}/comments/${commentId}`;
+  const commentRef = doc(db, 'reviews', reviewId, 'comments', commentId);
+  try {
+    if (decrementAsAdmin) {
+      const reviewRef = doc(db, 'reviews', reviewId);
+      const reviewSnap = await getDoc(reviewRef);
+      const batch = writeBatch(db);
+      batch.delete(commentRef);
+      if (reviewSnap.exists()) {
+        const currentCount = Number(reviewSnap.data().commentsCount ?? 0);
+        if (currentCount > 0) {
+          batch.update(reviewRef, {
+            commentsCount: increment(-1),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+    } else {
+      await deleteDoc(commentRef);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

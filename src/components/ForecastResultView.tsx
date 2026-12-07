@@ -28,12 +28,12 @@ export default function ForecastResultView({
     const lines = [
       `พรายกระซิบ — ${result.displayName}`,
       `งวดวันที่ ${result.drawDateLabel} (วัน${result.guide.drawWeekdayName} ${result.guide.lunarPhaseLabel})`,
-      `รางวัลที่ 1 (6 ตัว): ${result.firstPrize6}`,
-      `เลขหน้า 3 ตัว: ${result.frontThree[0]} / ${result.frontThree[1]}`,
-      `เลขท้าย 3 ตัว: ${result.backThree[0]} / ${result.backThree[1]}`,
-      `เลขท้าย 2 ตัว: ${result.backTwo[0]} / ${result.backTwo[1]}`,
+      `เลขมงคล (6 ตัว): ${result.firstPrize6}`,
+      `เลขมงคล 3 ตัวหน้า: ${result.frontThree[0]} / ${result.frontThree[1]}`,
+      `เลขมงคล 3 ตัวท้าย: ${result.backThree[0]} / ${result.backThree[1]}`,
+      `เลขมงคล 2 ตัว: ${result.backTwo[0]} / ${result.backTwo[1]}`,
       `เลขเด่น: ${result.coreDigits.join(' · ')} | เลขรอง: ${result.secondaryDigits.join(' · ')}`,
-      `สีมงคลวันหวยออก: ${result.guide.luckyColors.join(', ')}`,
+      `สีมงคลประจำงวด: ${result.guide.luckyColors.join(', ')}`,
     ].join('\n');
 
     if (navigator.clipboard?.writeText) {
@@ -172,7 +172,7 @@ export default function ForecastResultView({
           <CornerFiligree position="tr" />
 
           <p className="text-xs font-semibold tracking-wide text-[#F1CE7C]">
-            รางวัลที่ 1 · เลข 6 ตัวแนะนำ (1 ชุด)
+            เลขมงคล · เลข 6 ตัวแนะนำ (1 ชุด)
           </p>
           <div className="mt-4 flex justify-center">
             <RollingNumberDisplay
@@ -204,7 +204,7 @@ export default function ForecastResultView({
 
           {/* Front 3 Digits */}
           <div className="flex flex-col items-center text-center md:px-4">
-            <h3 className="font-display text-base font-semibold text-[#FCEAB7]">เลขหน้า 3 ตัว</h3>
+            <h3 className="font-display text-base font-semibold text-[#FCEAB7]">เลขมงคล 3 ตัวหน้า</h3>
             <p className="mt-0.5 text-xs text-[#9E96BC]">จำนวน 2 ชุด · กระแสดาวนำโชค</p>
             <div className="mt-4 space-y-3">
               <div>
@@ -230,7 +230,7 @@ export default function ForecastResultView({
 
           {/* Back 3 Digits */}
           <div className="flex flex-col items-center text-center border-t border-[#E5C170]/18 pt-6 md:border-t-0 md:px-4 md:pt-0">
-            <h3 className="font-display text-base font-semibold text-[#FCEAB7]">เลขท้าย 3 ตัว</h3>
+            <h3 className="font-display text-base font-semibold text-[#FCEAB7]">เลขมงคล 3 ตัวท้าย</h3>
             <p className="mt-0.5 text-xs text-[#9E96BC]">จำนวน 2 ชุด · กฎตรีโกณธาตุ</p>
             <div className="mt-4 space-y-3">
               <div>
@@ -256,7 +256,7 @@ export default function ForecastResultView({
 
           {/* Back 2 Digits */}
           <div className="flex flex-col items-center text-center border-t border-[#E5C170]/18 pt-6 md:border-t-0 md:px-4 md:pt-0">
-            <h3 className="font-display text-base font-semibold text-[#FCEAB7]">เลขท้าย 2 ตัว</h3>
+            <h3 className="font-display text-base font-semibold text-[#FCEAB7]">เลขมงคล 2 ตัว</h3>
             <p className="mt-0.5 text-xs text-[#9E96BC]">จำนวน 2 ชุด · คู่ดาวสมพงษ์</p>
             <div className="mt-4 space-y-3">
               <div className="flex flex-col items-center">
@@ -364,7 +364,7 @@ export default function ForecastResultView({
             <div className="flex items-center gap-2 text-[#E8C472]">
               <Shirt className="h-4 w-4" />
               <h3 className="font-display text-lg font-semibold text-[#FAF6ED]">
-                การแต่งกายและเสริมดวงวันหวยออก
+                การแต่งกายและเสริมดวงประจำงวด
               </h3>
             </div>
             <span className="whitespace-nowrap shrink-0 text-xs text-[#ABA3C7]">

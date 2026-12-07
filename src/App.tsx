@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { AnimatePresence } from 'motion/react';
-import { Dices, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { Dices, ExternalLink, ShieldAlert, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import CommunityReviewsSection from './components/CommunityReviewsSection';
 import ForecastResultView from './components/ForecastResultView';
 import { CornerFiligree, PhraiLogoMark, PhraiPageBackdrop, WealthDivider } from './components/PhraiMotifs';
@@ -13,7 +13,8 @@ import {
   registerMemberVisit,
   subscribeToAppStats,
 } from './lib/communityService';
-import { auth, googleProvider } from './lib/firebase';
+import { auth, ensureAnonymousSession, googleProvider } from './lib/firebase';
+import { detectInAppBrowser, openInExternalBrowser } from './utils/inAppBrowser';
 import {
   deleteSavedSlip,
   loadSavedSlips,
@@ -35,6 +36,23 @@ import {
 const CURRENT_YEAR_BE = new Date().getFullYear() + 543;
 const BIRTH_YEARS_BE = Array.from({ length: 82 }, (_, i) => CURRENT_YEAR_BE - 18 - i);
 const DRAW_YEARS_BE = Array.from({ length: 8 }, (_, i) => CURRENT_YEAR_BE - 1 + i);
+const DISCLAIMER_SESSION_KEY = 'phrai_krasip_disclaimer_accepted_v1';
+
+function hasAcceptedDisclaimerInSession(): boolean {
+  try {
+    return window.sessionStorage.getItem(DISCLAIMER_SESSION_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function markDisclaimerAcceptedInSession(): void {
+  try {
+    window.sessionStorage.setItem(DISCLAIMER_SESSION_KEY, 'true');
+  } catch {
+    // Ignore storage limits in strict private modes
+  }
+}
 
 function parseInitialDrawParts(iso: string): { day: number; month: number; yearBE: number } {
   const parts = iso.split('-').map((n) => parseInt(n, 10));
@@ -61,15 +79,20 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [soundMuted, setSoundMuted] = useState<boolean>(false);
 
-  // Firebase Auth & Live Usage Stats
+  // Firebase Auth (Anonymous + Optional Google) & Live Usage Stats
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
+  const [anonymousAuthDisabled, setAnonymousAuthDisabled] = useState<boolean>(false);
   const [appStats, setAppStats] = useState<AppStatsData>({
     totalUsers: 0,
     totalSlips: 0,
     totalReviews: 0,
     totalWins: 0,
   });
+
+  const inAppInfo = useMemo(() => detectInAppBrowser(), []);
+  const anonAttemptedRef = useRef<boolean>(false);
+  const visitedUidsRef = useRef<Set<string>>(new Set());
 
   const maxDrawDay = getDaysInMonth(drawMonth, drawYearBE);
   const safeDrawDay = Math.min(drawDay, maxDrawDay);
@@ -86,22 +109,55 @@ export default function App() {
   const [runId, setRunId] = useState<number>(0);
   const [revealPhase, setRevealPhase] = useState<'idle' | 'whispering' | 'revealed'>('idle');
   const [isRolling, setIsRolling] = useState<boolean>(false);
+  const [pendingConsentAction, setPendingConsentAction] = useState<{
+    result: LotteryForecastResult;
+    drawISO: string;
+  } | null>(null);
 
   const resultSectionRef = useRef<HTMLDivElement | null>(null);
   const rollTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    let active = true;
+
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      setAuthReady(true);
-      if (currentUser && currentUser.emailVerified) {
-        registerMemberVisit(currentUser).catch(() => {});
+      if (!active) return;
+      if (currentUser) {
+        setUser(currentUser);
+        setAuthReady(true);
+        if (
+          (currentUser.isAnonymous || currentUser.emailVerified) &&
+          !visitedUidsRef.current.has(currentUser.uid)
+        ) {
+          visitedUidsRef.current.add(currentUser.uid);
+          registerMemberVisit(currentUser).catch(() => {
+            visitedUidsRef.current.delete(currentUser.uid);
+          });
+        }
+      } else if (!anonAttemptedRef.current) {
+        anonAttemptedRef.current = true;
+        ensureAnonymousSession().catch((err: unknown) => {
+          if (!active) return;
+          const code =
+            typeof err === 'object' && err !== null && 'code' in err
+              ? String((err as { code?: unknown }).code)
+              : '';
+          if (code === 'auth/admin-restricted-operation' || code === 'auth/operation-not-allowed') {
+            setAnonymousAuthDisabled(true);
+          }
+          setUser(null);
+          setAuthReady(true);
+        });
+      } else {
+        setUser(null);
+        setAuthReady(true);
       }
     });
     const unsubStats = subscribeToAppStats((stats) => {
       setAppStats(stats);
     });
     return () => {
+      active = false;
       unsubAuth();
       unsubStats();
       if (rollTimerRef.current) window.clearTimeout(rollTimerRef.current);
@@ -110,13 +166,22 @@ export default function App() {
 
   const handleGoogleSignIn = async () => {
     const cred = await signInWithPopup(auth, googleProvider);
-    if (cred.user && cred.user.emailVerified) {
+    if (
+      cred.user &&
+      (cred.user.isAnonymous || cred.user.emailVerified) &&
+      !visitedUidsRef.current.has(cred.user.uid)
+    ) {
+      visitedUidsRef.current.add(cred.user.uid);
       await registerMemberVisit(cred.user);
     }
   };
 
   const handleGoogleSignOut = async () => {
     await signOut(auth);
+    // Re-enter guest anonymous mode smoothly if available
+    if (!anonymousAuthDisabled) {
+      ensureAnonymousSession().catch(() => {});
+    }
   };
 
   const maxDay = getDaysInMonth(birthMonth, birthYearBE);
@@ -130,7 +195,7 @@ export default function App() {
     setIsRolling(true);
 
     setSavedSlips(saveSlipToHistory(pendingDrawISO, result));
-    if (user && user.emailVerified) {
+    if (user && (user.isAnonymous || user.emailVerified)) {
       recordSlipOpened(user).catch(() => {});
     }
 
@@ -152,6 +217,38 @@ export default function App() {
     }, 60);
   };
 
+  const requestWhisperFlow = (nextResult: LotteryForecastResult, targetDrawISO: string) => {
+    if (hasAcceptedDisclaimerInSession()) {
+      startWhisperFlow(nextResult, targetDrawISO);
+      return;
+    }
+    setPendingConsentAction({ result: nextResult, drawISO: targetDrawISO });
+  };
+
+  const handleAcceptDisclaimer = () => {
+    markDisclaimerAcceptedInSession();
+    const action = pendingConsentAction;
+    setPendingConsentAction(null);
+    if (action) {
+      startWhisperFlow(action.result, action.drawISO);
+    }
+  };
+
+  const handleDeclineDisclaimer = () => {
+    setPendingConsentAction(null);
+  };
+
+  useEffect(() => {
+    if (!pendingConsentAction) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPendingConsentAction(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingConsentAction]);
+
   const handlePersonalSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!fullName.trim()) {
@@ -166,13 +263,13 @@ export default function App() {
       birthYearBE,
       drawDate,
     });
-    startWhisperFlow(forecast, drawDate);
+    requestWhisperFlow(forecast, drawDate);
   };
 
   const handlePureRandom = () => {
     setErrorMsg('');
     const lucky = generatePureLuckDraw(drawDate);
-    startWhisperFlow(lucky, drawDate);
+    requestWhisperFlow(lucky, drawDate);
   };
 
   const handleSelectSavedSlip = (record: SavedSlipRecord) => {
@@ -249,7 +346,7 @@ export default function App() {
               onClick={() => handleScrollTo('community-reviews')}
               className="whitespace-nowrap shrink-0 transition-colors hover:text-[#FCEAB7]"
             >
-              รีวิวแฟนหวย
+              รีวิวผู้ใช้งาน
             </button>
           </nav>
 
@@ -266,6 +363,23 @@ export default function App() {
 
       {/* Main Clean Centered Stage */}
       <main id="top" className="relative z-10 mx-auto max-w-[1000px] px-5 py-10 sm:px-8 sm:py-14">
+        {/* Quiet In-App Browser Helper Strip (shown only inside LINE / Facebook / IG WebView) */}
+        {inAppInfo.isInApp && (
+          <div className="mb-6 flex flex-col gap-2.5 border border-[#E5C170]/35 bg-[#191238]/92 px-4 py-3 text-xs text-[#D5CFE8] sm:flex-row sm:items-center sm:justify-between">
+            <span>
+              คุณกำลังเปิดผ่านแอป <strong className="text-[#FCEAB7]">{inAppInfo.appName}</strong> — เปิดโพยและเขียนรีวิวแบบตั้งชื่อเล่นได้เลยทันที หรือเปิดในเบราว์เซอร์หลักเพื่อเซฟรูป 9:16 และล็อกอิน Google ได้เต็มรูปแบบ
+            </span>
+            <button
+              type="button"
+              onClick={() => openInExternalBrowser(inAppInfo)}
+              className="inline-flex items-center gap-1.5 self-start whitespace-nowrap shrink-0 border border-[#E5C170]/55 bg-[#241A4E] px-3 py-1.5 text-xs font-medium text-[#FCEAB7] transition-colors hover:border-[#FCEAB7] sm:self-center"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>เปิดใน Chrome / Safari</span>
+            </button>
+          </div>
+        )}
+
         {/* Refined Hero with Attached Phrai Krasip Emblem & Shimmering Gold */}
         <div className="mx-auto max-w-2xl text-center">
           <div className="mx-auto mb-5 flex justify-center">
@@ -303,7 +417,7 @@ export default function App() {
             </dd>
           </div>
           <div className="mt-3 border-t border-[#E5C170]/15 px-3 pt-3 sm:mt-0 sm:border-t-0 sm:pt-0">
-            <dt className="text-[11px] text-[#ABA3C7]">รีวิวจากแฟนหวย</dt>
+            <dt className="text-[11px] text-[#ABA3C7]">รีวิวจากผู้ใช้งาน</dt>
             <dd className="mt-0.5 font-mono text-xl font-semibold text-[#FAF6ED] tabular-nums">
               {appStats.totalReviews.toLocaleString('th-TH')}
               <span className="ml-1 font-sans text-xs font-normal text-[#9D95BA]">รีวิว</span>
@@ -518,7 +632,7 @@ export default function App() {
                   พร้อมเปิดโพยพรายกระซิบประจำงวด
                 </p>
                 <p className="mt-1.5 text-xs text-[#ABA3C7] sm:text-sm">
-                  รางวัลที่ 1 (1 ชุด) · เลขหน้า 3 ตัว (2 ชุด) · เลขท้าย 3 ตัว (2 ชุด) · เลขท้าย 2 ตัว (2 ชุด)
+                  เลขมงคล (1 ชุด) · เลขมงคล 3 ตัวหน้า (2 ชุด) · เลขมงคล 3 ตัวท้าย (2 ชุด) · เลขมงคล 2 ตัว (2 ชุด)
                 </p>
               </div>
             )}
@@ -536,11 +650,13 @@ export default function App() {
           />
         </div>
 
-        {/* Live Community Reviews & Fan Interactions */}
+        {/* Live Community Reviews & Member Interactions */}
         <div className="mt-10">
           <CommunityReviewsSection
             user={user}
             authReady={authReady}
+            anonymousAuthDisabled={anonymousAuthDisabled}
+            inAppInfo={inAppInfo}
             defaultDrawLabel={formatThaiDateLabel(drawDate)}
             onSignIn={handleGoogleSignIn}
             onSignOut={handleGoogleSignOut}
@@ -549,9 +665,68 @@ export default function App() {
 
         {/* Clean Footer */}
         <footer className="mt-14 border-t border-[#E5C170]/22 pt-6 text-center text-xs text-[#9E96BC]">
-          พรายกระซิบ · แนวทางเลขมงคลตามหลักโหราศาสตร์ไทยและดวงชะตา · จัดทำขึ้นเพื่อความบันเทิง โปรดใช้วิจารณญาณ
+          พรายกระซิบ · แนวทางเลขมงคลตามหลักโหราศาสตร์ไทยและดวงชะตา · จัดทำขึ้นเพื่อความบันเทิงและเป็นแนวทางประกอบการตัดสินใจเท่านั้น ไม่สนับสนุนการพนันหรือสิ่งผิดกฎหมายทุกชนิด โปรดใช้วิจารณญาณ
         </footer>
       </main>
+
+      {/* Once-per-Session Disclaimer Consent Modal */}
+      {pendingConsentAction && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#060411]/82 p-5 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="disclaimer-modal-title"
+          onClick={handleDeclineDisclaimer}
+        >
+          <div
+            className="relative w-full max-w-md border border-[#E5C170]/55 bg-[#161030] p-6 shadow-[0_24px_64px_rgba(2,1,10,0.82)] sm:p-7"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="gold-shimmer-line pointer-events-none absolute inset-x-0 top-0 h-[2px]" aria-hidden="true" />
+            <CornerFiligree position="tl" />
+            <CornerFiligree position="tr" />
+
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center border border-[#E5C170]/45 bg-[#201744] text-[#FCEAB7]">
+                <ShieldAlert className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="text-[11px] font-medium tracking-wide text-[#F1CE7C]">
+                  ข้อตกลงก่อนเปิดดูเลขมงคล
+                </p>
+                <h2
+                  id="disclaimer-modal-title"
+                  className="font-display text-lg font-semibold text-[#FAF6ED]"
+                >
+                  โปรดอ่านและรับทราบเงื่อนไข
+                </h2>
+              </div>
+            </div>
+
+            <p className="mt-4 border-y border-[#E5C170]/18 py-4 text-sm leading-relaxed text-[#E2DCF0]">
+              โปรแกรมนี้จัดทำขึ้นเพื่อความบันเทิงและเป็นแนวทางประกอบการตัดสินใจเท่านั้น ไม่ใช่การบอกใบ้เลขรางวัลที่ถูกต้อง ไม่มีการรับประกันผล และไม่สนับสนุนการพนันหรือสิ่งผิดกฎหมายทุกชนิด โปรดใช้วิจารณญาณ
+            </p>
+
+            <div className="mt-5 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={handleDeclineDisclaimer}
+                className="border border-[#E5C170]/35 bg-[#100B24] px-5 py-2.5 text-sm font-medium text-[#C7C0DE] transition-colors hover:border-[#F5DC9B]/60 hover:text-[#FAF6ED]"
+              >
+                ปฏิเสธ
+              </button>
+              <button
+                type="button"
+                onClick={handleAcceptDisclaimer}
+                autoFocus
+                className="gold-shimmer-btn px-6 py-2.5 text-sm font-semibold text-[#120B26]"
+              >
+                รับทราบ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

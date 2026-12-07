@@ -23,12 +23,19 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+    // Allows frictionless Firebase Anonymous Auth (for LINE/FB WebView users) OR verified Google users
+    function isAuthenticatedMember() {
+      return isSignedIn() && (
+        request.auth.token.firebase.sign_in_provider == 'anonymous'
+        || request.auth.token.email_verified == true
+      );
     }
 
+    // Strict verified-email admin check (anonymous sessions can never escalate to admin)
     function isBootstrapAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'ryojung2558@gmail.com';
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'ryojung2558@gmail.com';
     }
 
     // Validation Blueprint: AppStats
@@ -110,7 +117,7 @@ service cloud.firestore {
     match /appStats/{statId} {
       allow get: if isValidId(statId) && statId == 'global';
 
-      allow create: if isVerifiedUser()
+      allow create: if isAuthenticatedMember()
         && isValidId(statId)
         && statId == 'global'
         && isValidAppStats(incoming())
@@ -120,7 +127,7 @@ service cloud.firestore {
         && incoming().totalWins <= 1
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
+      allow update: if isAuthenticatedMember()
         && isValidId(statId)
         && statId == 'global'
         && isValidAppStats(incoming())
@@ -162,7 +169,7 @@ service cloud.firestore {
     match /memberVisits/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
 
-      allow create: if isVerifiedUser()
+      allow create: if isAuthenticatedMember()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidMemberVisit(incoming())
@@ -170,7 +177,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
+      allow update: if isAuthenticatedMember()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidMemberVisit(incoming())
@@ -186,7 +193,7 @@ service cloud.firestore {
       allow get: if isValidId(reviewId) && existing().isPublished == true;
       allow list: if existing().isPublished == true;
 
-      allow create: if isVerifiedUser()
+      allow create: if isAuthenticatedMember()
         && isValidId(reviewId)
         && isValidReview(incoming())
         && incoming().authorId == request.auth.uid
@@ -196,7 +203,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerifiedUser()
+      allow update: if isAuthenticatedMember()
         && isValidId(reviewId)
         && isValidReview(incoming())
         && incoming().authorId == existing().authorId
@@ -233,10 +240,11 @@ service cloud.firestore {
             && incoming().commentsCount == existing().commentsCount + 1
           )
           ||
+          // Action: Verified Admin moderation override
           isBootstrapAdmin()
         );
 
-      allow delete: if isVerifiedUser()
+      allow delete: if isAuthenticatedMember()
         && isValidId(reviewId)
         && (existing().authorId == request.auth.uid || isBootstrapAdmin());
 
@@ -244,7 +252,7 @@ service cloud.firestore {
       match /likes/{userId} {
         allow get: if isSignedIn() && isValidId(reviewId) && isValidId(userId) && request.auth.uid == userId;
 
-        allow create: if isVerifiedUser()
+        allow create: if isAuthenticatedMember()
           && isValidId(reviewId)
           && isValidId(userId)
           && request.auth.uid == userId
@@ -252,7 +260,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/reviews/$(reviewId));
 
-        allow delete: if isVerifiedUser()
+        allow delete: if isAuthenticatedMember()
           && isValidId(reviewId)
           && isValidId(userId)
           && request.auth.uid == userId
@@ -270,7 +278,7 @@ service cloud.firestore {
           && existing().isPublished == true
           && exists(/databases/$(database)/documents/reviews/$(reviewId));
 
-        allow create: if isVerifiedUser()
+        allow create: if isAuthenticatedMember()
           && isValidId(reviewId)
           && isValidId(commentId)
           && isValidReviewComment(incoming(), reviewId)
@@ -278,7 +286,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/reviews/$(reviewId));
 
-        allow delete: if isVerifiedUser()
+        allow delete: if isAuthenticatedMember()
           && isValidId(reviewId)
           && isValidId(commentId)
           && (existing().authorId == request.auth.uid || isBootstrapAdmin());

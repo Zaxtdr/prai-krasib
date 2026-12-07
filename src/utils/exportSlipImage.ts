@@ -180,10 +180,10 @@ export async function downloadStoryCardPng(result: LotteryForecastResult): Promi
   ctx.lineWidth = 2.5;
   ctx.strokeRect(slipX, slipY, slipW, slipH);
 
-  // First Prize 6 Digits
+  // Main 6-Digit Auspicious Number
   ctx.fillStyle = '#F5DC9B';
   ctx.font = '600 26px "IBM Plex Sans Thai", sans-serif';
-  ctx.fillText('รางวัลที่ 1 · เลข 6 ตัวแนะนำ', width / 2, slipY + 72);
+  ctx.fillText('เลขมงคล · 6 หลักแนะนำ', width / 2, slipY + 72);
 
   const digits = result.firstPrize6.split('');
   const tileW = 114;
@@ -231,15 +231,15 @@ export async function downloadStoryCardPng(result: LotteryForecastResult): Promi
 
   // 3 Columns: Front 3, Back 3, Back 2
   const cols = [
-    { title: 'เลขหน้า 3 ตัว', items: result.frontThree, cx: slipX + slipW * 0.19 },
-    { title: 'เลขท้าย 3 ตัว', items: result.backThree, cx: slipX + slipW * 0.5 },
-    { title: 'เลขท้าย 2 ตัว', items: result.backTwo, cx: slipX + slipW * 0.81 },
+    { title: 'เลขมงคล 3 ตัวหน้า', items: result.frontThree, cx: slipX + slipW * 0.19 },
+    { title: 'เลขมงคล 3 ตัวท้าย', items: result.backThree, cx: slipX + slipW * 0.5 },
+    { title: 'เลขมงคล 2 ตัว', items: result.backTwo, cx: slipX + slipW * 0.81 },
   ];
 
   cols.forEach((col) => {
     ctx.fillStyle = '#FCEAB7';
-    ctx.font = '600 28px "Noto Serif Thai", Georgia, serif';
-    ctx.fillText(col.title, col.cx, perfY + 66);
+    ctx.font = '600 24px "Noto Serif Thai", Georgia, serif';
+    ctx.fillText(col.title, col.cx, perfY + 66, 260);
 
     col.items.forEach((num, idx) => {
       const boxW = 220;
@@ -288,7 +288,7 @@ export async function downloadStoryCardPng(result: LotteryForecastResult): Promi
   ctx.textAlign = 'left';
   ctx.fillStyle = '#F5DC9B';
   ctx.font = '600 25px "Noto Serif Thai", Georgia, serif';
-  ctx.fillText(`เสริมดวงวันหวยออก (วัน${result.guide.drawWeekdayName})`, slipX + 70, guideY + 54);
+  ctx.fillText(`เสริมดวงประจำงวด (วัน${result.guide.drawWeekdayName})`, slipX + 70, guideY + 54);
 
   ctx.fillStyle = '#FAF6ED';
   ctx.font = '500 24px "IBM Plex Sans Thai", sans-serif';

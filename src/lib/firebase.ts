@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, signInAnonymously, User } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -7,6 +7,60 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+const ANON_INIT_TS_KEY = 'phrai_krasip_anon_init_ts';
+let inFlightAnonPromise: Promise<User | null> | null = null;
+
+async function performGuardedAnonymousSignIn(): Promise<User | null> {
+  await auth.authStateReady();
+  if (auth.currentUser) {
+    return auth.currentUser;
+  }
+
+  // If another tab just initiated anonymous sign-in within the last 3s, wait briefly for IndexedDB sync
+  try {
+    const recentTs = Number(localStorage.getItem(ANON_INIT_TS_KEY) ?? '0');
+    if (recentTs > 0 && Date.now() - recentTs < 3000) {
+      await new Promise((resolve) => window.setTimeout(resolve, 450));
+      if (auth.currentUser) {
+        return auth.currentUser;
+      }
+    }
+    localStorage.setItem(ANON_INIT_TS_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage errors in strict private modes
+  }
+
+  const cred = await signInAnonymously(auth);
+  return cred.user;
+}
+
+/**
+ * Ensures an authenticated session (existing or anonymous) without racing across tabs or re-mounts.
+ */
+export function ensureAnonymousSession(): Promise<User | null> {
+  if (auth.currentUser) {
+    return Promise.resolve(auth.currentUser);
+  }
+  if (inFlightAnonPromise) {
+    return inFlightAnonPromise;
+  }
+
+  const run = async (): Promise<User | null> => {
+    if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+      return navigator.locks.request('phrai_krasip_anon_auth_lock', async () => {
+        return performGuardedAnonymousSignIn();
+      });
+    }
+    return performGuardedAnonymousSignIn();
+  };
+
+  inFlightAnonPromise = run().finally(() => {
+    inFlightAnonPromise = null;
+  });
+
+  return inFlightAnonPromise;
+}
 
 export enum OperationType {
   CREATE = 'create',

@@ -127,35 +127,35 @@ export function checkSlipAgainstOfficialDraw(
   let isHit = false;
   let isNearMiss = false;
 
-  // 1. Check First Prize (6 digits) & adjacent +-1 & 2/3-digit tail of First Prize
+  // 1. Check 6-Digit Auspicious Number & adjacent +-1 & 2/3-digit tail
   if (fp.length === 6) {
     if (result.firstPrize6 === fp) {
       isHit = true;
       matchedItems.push({
-        prizeName: 'รางวัลที่ 1 ตรงเป๊ะ!',
+        prizeName: 'เลขมงคล 6 หลักตรงเป๊ะ!',
         number: result.firstPrize6,
         note: 'ตรงครบทั้ง 6 หลัก',
       });
     } else if (Math.abs(parseInt(result.firstPrize6, 10) - parseInt(fp, 10)) === 1) {
       isHit = true;
       matchedItems.push({
-        prizeName: 'รางวัลข้างเคียงรางวัลที่ 1',
+        prizeName: 'เลขมงคลใกล้เคียง 6 หลัก',
         number: result.firstPrize6,
-        note: `ใกล้เคียงรางวัลที่ 1 (${fp})`,
+        note: `ใกล้เคียงเลข 6 หลัก (${fp})`,
       });
     } else if (result.firstPrize6.slice(3) === fp.slice(3)) {
       isHit = true;
       matchedItems.push({
-        prizeName: 'เลข 3 ตัวบนเข้าเป้า',
+        prizeName: 'เลข 3 ตัวท้ายของชุด 6 หลักเข้าเป้า',
         number: fp.slice(3),
-        note: 'ตรงท้าย 3 ตัวของรางวัลที่ 1',
+        note: 'ตรง 3 ตัวท้ายของเลข 6 หลัก',
       });
     } else if (result.firstPrize6.slice(4) === fp.slice(4)) {
       isHit = true;
       matchedItems.push({
-        prizeName: 'เลข 2 ตัวบนเข้าเป้า',
+        prizeName: 'เลข 2 ตัวท้ายของชุด 6 หลักเข้าเป้า',
         number: fp.slice(4),
-        note: 'ตรงท้าย 2 ตัวของรางวัลที่ 1',
+        note: 'ตรง 2 ตัวท้ายของเลข 6 หลัก',
       });
     }
   }
@@ -165,16 +165,16 @@ export function checkSlipAgainstOfficialDraw(
     if (f3List.includes(pick)) {
       isHit = true;
       matchedItems.push({
-        prizeName: 'เลขหน้า 3 ตัว ตรงเป๊ะ',
+        prizeName: 'เลขมงคล 3 ตัวหน้า ตรงเป๊ะ',
         number: pick,
-        note: 'เข้าเป้าเลขหน้า 3 ตัว',
+        note: 'เข้าเป้าชุด 3 ตัวหน้า',
       });
     } else if (fp.length === 6 && fp.slice(0, 3) === pick) {
       isHit = true;
       matchedItems.push({
-        prizeName: 'ตรง 3 ตัวหน้ารางวัลที่ 1',
+        prizeName: 'ตรง 3 ตัวหน้าของเลข 6 หลัก',
         number: pick,
-        note: 'เข้าเป้าหัวรางวัลที่ 1',
+        note: 'เข้าเป้า 3 หลักหน้าของเลข 6 หลัก',
       });
     }
   });
@@ -184,37 +184,37 @@ export function checkSlipAgainstOfficialDraw(
     if (b3List.includes(pick)) {
       isHit = true;
       matchedItems.push({
-        prizeName: 'เลขท้าย 3 ตัว ตรงเป๊ะ',
+        prizeName: 'เลขมงคล 3 ตัวท้าย ตรงเป๊ะ',
         number: pick,
-        note: 'เข้าเป้าเลขท้าย 3 ตัว',
+        note: 'เข้าเป้าชุด 3 ตัวท้าย',
       });
     } else if (fp.length === 6 && fp.slice(3, 6) === pick) {
       isHit = true;
       matchedItems.push({
-        prizeName: '3 ตัวบนตรงเป๊ะ',
+        prizeName: 'ตรง 3 ตัวท้ายของเลข 6 หลัก',
         number: pick,
-        note: 'เข้าเป้าท้าย 3 ตัวรางวัลที่ 1',
+        note: 'เข้าเป้า 3 หลักท้ายของเลข 6 หลัก',
       });
     }
   });
 
-  // 4. Check Back 2 Digits (Exact + Reverse + 2-digit top)
+  // 4. Check Back 2 Digits (Exact + Reverse + 2-digit tail of 6-digit)
   result.backTwo.forEach((pick) => {
     const rev = pick.split('').reverse().join('');
     if (b2.length === 2) {
       if (pick === b2) {
         isHit = true;
         matchedItems.push({
-          prizeName: 'เลขท้าย 2 ตัว ตรงเป๊ะ!',
+          prizeName: 'เลขมงคล 2 ตัว ตรงเป๊ะ!',
           number: pick,
-          note: 'เข้าเป้าเลขท้าย 2 ตัวตรงๆ',
+          note: 'เข้าเป้าชุด 2 ตัวตรง ๆ',
         });
       } else if (rev === b2) {
         isHit = true;
         matchedItems.push({
-          prizeName: 'เลขท้าย 2 ตัว (เข้าชุดกันกลับ)',
+          prizeName: 'เลขมงคล 2 ตัว (เข้าชุดกันกลับ)',
           number: `${pick} ⇄ ${b2}`,
-          note: 'เข้าเป้าเลขกลับ 2 ตัวล่าง',
+          note: 'เข้าเป้าเลขกลับ 2 ตัว',
         });
       }
     }
@@ -223,16 +223,16 @@ export function checkSlipAgainstOfficialDraw(
       if (pick === top2) {
         isHit = true;
         matchedItems.push({
-          prizeName: '2 ตัวบนเข้าเป้า',
+          prizeName: 'เลขมงคล 2 ตัว ตรงท้าย 6 หลัก',
           number: pick,
-          note: 'ตรงท้าย 2 ตัวรางวัลที่ 1',
+          note: 'ตรง 2 ตัวท้ายของเลข 6 หลัก',
         });
       } else if (rev === top2) {
         isHit = true;
         matchedItems.push({
-          prizeName: '2 ตัวบน (เข้าชุดกันกลับ)',
+          prizeName: 'เลขมงคล 2 ตัว (กันกลับท้าย 6 หลัก)',
           number: `${pick} ⇄ ${top2}`,
-          note: 'เข้าเป้าเลขกลับ 2 ตัวบน',
+          note: 'เข้าเป้าเลขกลับ 2 ตัวท้ายของเลข 6 หลัก',
         });
       }
     }
